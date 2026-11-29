@@ -1,7 +1,8 @@
 # GTA Clipper
 
 One stream link in, finished vertical Shorts out: the streamer's face on top, the game below, word captions, and a
-black hook pill as the first thing on screen. Free, runs on your own Mac or Windows PC.
+black hook pill as the first thing on screen. Or a story Short: a free voice tells a short story about your gameplay
+over the full screen. Free, runs on your own Mac or Windows PC.
 
 ![The 5 kinds of Short: streamer moments, full gameplay, Top 5 countdown, reaction zoom, instant replay](assets/formats.jpg)
 
@@ -26,8 +27,14 @@ page that opens when they're done. Formats: **streamer moments** (face on top, g
 the stream has no webcam) a **Top 5 countdown** (five short moments in one Short: a title on top, a 1-5 list that fills in as each clip
 plays, shuffled with #1 last, a whoosh at each change) when a stream has 5+
 good moments, a **reaction zoom** (the streamer's face fills the screen at the punchline) and an **instant replay**
-(the payoff again, half speed, zoomed in). Claude picks the format that fits. Every Short passes an automatic QA first (sound level, dead air, no double
+(the payoff again, half speed, zoomed in), plus a bonus **story** (Claude writes a short story about what happens in
+your gameplay, a free voice reads it over the gameplay full screen, a picture from your video pops up on every line,
+one big word at a time). Claude picks the format that fits. Every Short passes an automatic QA first (sound level, dead air, no double
 captions, the real webcam on top, an ending that lands on the payoff), and Claude looks at its frames.
 The rules are in `reference/cutting-sop.md`. Watch each one before you post it.
+
+The story voice is [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0: free, runs on your computer, fine
+for monetised videos; it downloads once, 115 MB, with your first story). ElevenLabs works too if you have a key, but
+its free plan is non-commercial: monetised Shorts need a paid plan.
 
 Fonts: Anton and Montserrat, SIL Open Font License (`assets/fonts/OFL.txt`).

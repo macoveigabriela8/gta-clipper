@@ -86,6 +86,10 @@ def setup(doctor_only: bool = False) -> bool:
     log(f"{'✓' if have_model() else '✗'} speech model {name}" + ("" if have_model() or not doctor_only
                                                                  else " (run setup to get it)"))
     ok &= have_model()
+    err = _imports("kokoro_onnx")                 # the story narrator (format 6); its model comes on first use
+    from .voice import have_kokoro
+    log(("✓ Kokoro voice (story Shorts)" + ("" if have_kokoro() else ": its model (115 MB) downloads with the first story"))
+        if not err else f"! Kokoro voice (story Shorts only): {err}")
     if not doctor_only:
         for d in (PROJECTS, SHORTS):
             d.mkdir(parents=True, exist_ok=True)

@@ -54,6 +54,9 @@ RULES = {
     "zoom_sharp": "warn",
     # instant replay (replay.py)
     "replay_length": "fail", "replay_matches": "fail", "replay_badge": "fail",
+    # story over gameplay (story.py)
+    "story_voice": "fail", "story_captions": "fail", "story_no_webcam": "fail", "story_fills": "fail",
+    "story_no_subtitles": "fail", "story_length": "fail", "story_hook": "fail", "story_pictures": "fail", "story_end": "warn", "story_pace": "warn",
 }
 
 
@@ -322,7 +325,7 @@ def check(mp4: Path, want_s: float, max_s: float | None = None, ctx: dict | None
             "inside the Short. Stay inside one clip (end before it, or start after it)." if cuts else "")
 
     main_dur = float((ctx.get("replay") or {}).get("main_s") or dur)   # a..b part only (format 5 adds a replay after it)
-    if not ctx.get("top5"):                  # a Top 5 is five moments: it gets per-piece checks instead (top5.py)
+    if not ctx.get("top5") and not ctx.get("story"):   # a Top 5 / a story gets its own checks instead (top5.py, story.py)
         checks += _cut_checks(ctx, main_dur)
     checks += zoom.checks(mp4, ctx, main_dur)   # format 4 (reaction zoom) only
     if ctx.get("replay"):                    # format 5: the replay's own checks (replay.py)
