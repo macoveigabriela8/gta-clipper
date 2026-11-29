@@ -157,6 +157,18 @@ def test_text_vs_long_edges():
         word = Image.new("RGB", (960, 540), (60, 70, 80))
         ImageDraw.Draw(word).text((440, 440), "HEY", font=bold, fill=(250, 250, 250))
         assert burned.text_rows(word), "a bold caption word was not seen"
+    # a short word that never changes (a button prompt) is not a caption; short words that change are
+    prompt = [[(0.80, 0.83, 0.10, False)], [(0.80, 0.83, 0.102, False)], [(0.801, 0.83, 0.099, False)]]
+    assert burned._lines(prompt) == [], "a fixed button prompt was taken for a caption"
+    caption = [[(0.80, 0.84, 0.18, False)], [(0.80, 0.84, 0.07, False)], [(0.80, 0.84, 0.12, False)]]
+    assert len(burned._lines(caption)) == 1, "changing caption words were missed"
+    held = [[(0.89, 0.91, 0.30, True)], [(0.89, 0.91, 0.30, True)]]   # one subtitle line held for 2 frames
+    assert len(burned._lines(held)) == 1
+    # a subtitle blown up by the crop splits into words: words side by side on one baseline are one row (a line);
+    # a wire mesh never gets here because its pieces don't pass as text, and pieces at other heights don't join
+    words = [(100, 500, 90, 24), (215, 501, 70, 23), (310, 499, 120, 25), (300, 430, 60, 24)]
+    rows = sorted(burned._rows_of(words))
+    assert len(rows) == 2 and rows[0][4] == 3, rows
     big = burned.subtitle_cut([{"top": 0.82, "h": 0.06, "frames": {1, 2}}])
     assert abs(big - (0.82 - burned.EDGE_ROOM)) < 1e-6, big       # one bold line: no room for 3 lines
 

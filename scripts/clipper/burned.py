@@ -36,6 +36,10 @@ TEXT_MIN_ASPECT = 1.8      # a word is at least this long for its height
 LONG_LINE = 5.0            # a piece this long counts as a line of text with TEXT_STROKES...
 TEXT_STROKES = 0.8
 WORD_STROKES = 1.35        # ...a shorter piece (one bold word) needs more strokes (between the wing and a word)
+WORD_GAP = 2.5            # text pieces of one row sit at most 2.5 letter-heights apart (a short word like
+                          # "of" between them may not pass as text on its own)
+WORD_CHANGES = 1.15        # a caption made of short words changes word (its width) between frames by 15%+; the same
+                           # short word frame after frame is a button prompt ("JUMP") or a sign, not a caption
 BIG_LETTER = 0.035         # letters this tall (share of the height) are a streamer's / editor's bold caption: one line,
                            # it doesn't grow upward like the game's small subtitles, so no room for extra lines
 QA_EVERY = 0.5        # the QA on the finished Short looks at a frame every 0.5 s (a 2 s subtitle can't slip by)
@@ -43,10 +47,10 @@ QA_MOST = 90
 
 
 def text_rows(img, x0: float = 0.0, x1: float = 1.0, top: float = LOOK_FROM, min_h: float = MIN_LETTER
-              ) -> list[tuple[float, float]]:
-    """(top, bottom) of every line of bright text in the lower part of one frame, as shares of its height,
-    looking only between x0 and x1 (shares of the width). Only CENTRED lines count: subtitles and caption bars are
-    centred; a sign in the game world (a shop name, "Wren's House" on a doghouse) usually isn't."""
+              ) -> list[tuple[float, float, float, bool]]:
+    """(top, bottom, width, is a line) of every row of bright text in the lower part of one frame, as shares of its
+    height / width, looking only between x0 and x1. Only CENTRED rows count: subtitles and caption bars are centred;
+    a sign in the game world (a shop name, "Wren's House" on a doghouse) usually isn't."""
     import cv2
     g = cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2GRAY)
     h, w = g.shape
@@ -63,18 +67,40 @@ def text_rows(img, x0: float = 0.0, x1: float = 1.0, top: float = LOOK_FROM, min
     joined = cv2.morphologyEx(ink, cv2.MORPH_CLOSE,
                               cv2.getStructuringElement(cv2.MORPH_RECT, (max(3, int(w * 0.02)), 3)))
     n, _, st, _ = cv2.connectedComponentsWithStats(joined)
-    rows = []
+    words = []                                        # pieces that look like text on their own
     for i in range(1, n):
         x, y, bw, bh, _ = (int(v) for v in st[i])
-        centre = (xa + x + bw / 2) / w
         # min_h-10% of the height: small game subtitles up to the big bold captions compilations burn in
-        if h * min_h <= bh <= h * 0.10 and bw >= w * 0.03 and bw >= TEXT_MIN_ASPECT * bh and abs(centre - 0.5) <= 0.12:
+        if h * min_h <= bh <= h * 0.10 and bw >= TEXT_MIN_ASPECT * bh:
             box = ink[y:y + bh, x:x + bw] > 0
-            fill = float(box.mean())
             need = TEXT_STROKES if bw >= LONG_LINE * bh else WORD_STROKES
-            if 0.12 <= fill <= 0.6 and strokes(box) >= need:   # letters, not a bar, a speck, a wing or a long edge
-                rows.append(((y0 + y) / h, (y0 + y + bh) / h))
+            if 0.12 <= float(box.mean()) <= 0.6 and strokes(box) >= need:   # not a bar, a speck, a wing, an edge
+                words.append((x, y, bw, bh))
+    rows = []
+    for x, y, x2, y2, count in _rows_of(words):
+        bw, bh = x2 - x, y2 - y
+        centre = (xa + x + bw / 2) / w
+        if bw >= w * 0.03 and abs(centre - 0.5) <= 0.12:
+            rows.append(((y0 + y) / h, (y0 + y2) / h, bw / w, count >= 2 or bw >= LONG_LINE * bh))
     return rows
+
+
+def _rows_of(words: list[tuple[int, int, int, int]]) -> list[tuple[int, int, int, int, int]]:
+    """Text pieces (x, y, w, h) that sit side by side on one baseline, at the same letter height and at most
+    WORD_GAP letter-heights apart, as one row (x0, y0, x1, y1, pieces). Only pieces that already look like text are
+    grouped, so a wire mesh or a fence never chains into a line. Gaps are counted in letter heights, not pixels: a
+    subtitle blown up by the Short's crop still makes one row of several words."""
+    rows: list[list[int]] = []                       # [x0, y0, x1, y1, pieces, letter height]
+    for x, y, bw, bh in sorted(words):
+        for r in rows:
+            lh = r[5]
+            if abs(y - r[1]) <= 0.3 * max(lh, bh) and max(lh, bh) <= 1.6 * min(lh, bh) and \
+                    0 <= x - r[2] <= WORD_GAP * max(lh, bh):
+                r[:] = [r[0], min(r[1], y), x + bw, max(r[3], y + bh), r[4] + 1, max(lh, bh)]
+                break
+        else:
+            rows.append([x, y, x + bw, y + bh, 1, bh])
+    return [tuple(r[:5]) for r in rows]
 
 
 def strokes(box: np.ndarray) -> float:
@@ -88,18 +114,24 @@ def strokes(box: np.ndarray) -> float:
 
 def _lines(per_frame: list[list[tuple[float, float]]]) -> list[dict]:
     """Rows that sit at the same height in 2+ frames (snow, sparks and lights don't repeat), top to bottom:
-    {"top", "h" (letter height), "frames"}."""
+    {"top", "h" (letter height), "frames"}. A row of only short words must change word between frames (a caption);
+    the same short word every time is a button prompt or a sign."""
     clusters: list[dict] = []
-    for top, bottom, i in sorted((r[0], r[1], i) for i, rows in enumerate(per_frame) for r in rows):
+    flat = sorted((r[0], r[1], i, r[2] if len(r) > 2 else 1.0, r[3] if len(r) > 3 else True)
+                  for i, rows in enumerate(per_frame) for r in rows)
+    for top, bottom, i, width, long in flat:
         for c in clusters:
             if abs(c["top"] - top) <= SAME_ROW:
                 c["hs"].append(bottom - top)
                 c["frames"].add(i)
+                c["widths"].append(width)
+                c["long"] = c["long"] or long
                 break
         else:
-            clusters.append({"top": top, "hs": [bottom - top], "frames": {i}})
+            clusters.append({"top": top, "hs": [bottom - top], "frames": {i}, "widths": [width], "long": long})
+    changes = lambda c: max(c["widths"]) >= WORD_CHANGES * min(c["widths"])
     return [{"top": c["top"], "h": float(np.median(c["hs"])), "frames": c["frames"]}
-            for c in clusters if len(c["frames"]) >= 2]
+            for c in clusters if len(c["frames"]) >= 2 and (c["long"] or changes(c))]
 
 
 def _steady_rows(per_frame: list[list[tuple[float, float]]]) -> tuple[list[float], int]:
