@@ -204,7 +204,7 @@ def _make_top5(top: dict, video: Path, words: list, out_dir: Path) -> dict | Non
         return cam
 
     items = top.get("items") or []
-    log(f"\n[Top 5] {len(items)} pieces, #5 first, #1 last · {top.get('hook') or '(no hook)'}")
+    log(f"\n[Top 5] {len(items)} pieces, shuffled, #1 last · {top.get('hook') or '(no hook)'}")
     t0 = time.time()
     try:
         info = top5.build(video, top, words, cam_for, out_dir)

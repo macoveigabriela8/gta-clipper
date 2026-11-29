@@ -25,10 +25,10 @@ def _even(v: float) -> int:
     return max(2, int(v) // 2 * 2)
 
 
-def fit_cam(cam: dict | None, sw: int, sh: int) -> dict | None:
-    """The cam box (source pixels) reshaped to the band's 1080:740 shape without stretching, by trimming its long
-    side around its centre. Never grown past the box: outside it is the webcam's border or the game. None when the box
-    is unusable."""
+def fit_cam(cam: dict | None, sw: int, sh: int, aspect: float | None = None) -> dict | None:
+    """The cam box (source pixels) reshaped to the band's 1080:740 shape (or `aspect`, a layout's webcam box) without
+    stretching, by trimming its long side around its centre. Never grown past the box: outside it is the webcam's
+    border or the game. None when the box is unusable."""
     if not cam:
         return None
     try:
@@ -39,7 +39,7 @@ def fit_cam(cam: dict | None, sw: int, sh: int) -> dict | None:
     w, h = min(w, sw - x), min(h, sh - y)
     if w < 32 or h < 32:
         return None
-    aspect = W / CAM_H
+    aspect = aspect or W / CAM_H
     cx, cy = x + w / 2, y + h / 2
     if w / h < aspect:
         h = w / aspect
@@ -87,21 +87,42 @@ def _post_text(hook: str, caption: str) -> str:
     return "\n\n".join(p for p in parts if p) + "\n"
 
 
-def game_box(sw: int, sh: int, cam_on: bool, cam_raw: dict | None, keep: float = 1.0, top: float = 0.0) -> dict:
-    """The gameplay window of the source: the right shape for the layout, off the facecam, below a top letterbox bar
-    and above any burned-in subtitles or bottom bar (only the source's height from `top` to `keep` is used)."""
+def game_box(sw: int, sh: int, cam_on: bool, cam_raw: dict | None, keep: float = 1.0, top: float = 0.0,
+             size: tuple[int, int] | None = None) -> dict:
+    """The gameplay window of the source: the right shape for the layout (or `size`, a layout's gameplay box), off the
+    facecam, below a top letterbox bar and above any burned-in subtitles or bottom bar (only the source's height from
+    `top` to `keep` is used)."""
     bottom = _even(sh * max(0.5, min(1.0, keep)))
     y0 = _even(sh * max(0.0, min(burned.BAR_SHARE[1], top))) if top > 0 else 0
     y0 = min(y0, _even(bottom - sh * 0.5))                     # at least half the height stays
     avoid = dict(cam_raw, y=float(cam_raw["y"]) - y0) if cam_raw else None
-    g = cover_box(sw, bottom - y0, W, GAME_H if cam_on else H, avoid=avoid)
+    g = cover_box(sw, bottom - y0, *(size or (W, GAME_H if cam_on else H)), avoid=avoid)
     g["y"] += y0
     return g
 
 
+def _game_size(moment: dict | None, cam_on: bool) -> tuple[int, int]:
+    """The gameplay's size on the Short: under the facecam band, the full height, or a format's own layout
+    (moment["layout"]["game"] = x, y, w, h; top5.py)."""
+    g = ((moment or {}).get("layout") or {}).get("game")
+    return (int(g[2]), int(g[3])) if g else (W, GAME_H if cam_on else H)
+
+
+def _sound(audio_src: str, normalise: str | None, dur: float) -> str:
+    audio = f"[{audio_src}]aresample=48000"
+    if normalise:
+        audio += f",{normalise},aresample=48000"
+    return audio + (f",apad,atrim=0:{dur:.3f},afade=t=in:st=0:d={FADE},"
+                    f"afade=t=out:st={max(0.0, dur - FADE):.3f}:d={FADE}[aout]")
+
+
 def _graph(sw: int, sh: int, cam: dict | None, cam_raw: dict | None, dur: float, cap_input: int | None,
            hook_input: int, hook_xy: tuple[int, int], hook_s: float, audio_src: str, normalise: bool,
-           keep: float = 1.0, zoom_win: dict | None = None, top: float = 0.0) -> str:
+           keep: float = 1.0, zoom_win: dict | None = None, top: float = 0.0, layout: dict | None = None) -> str:
+    if layout:                                         # format 3 draws its own picture (top5.py); the sound is the same
+        from . import top5
+        return ";".join(top5.picture(sw, sh, cam, cam_raw, cap_input, hook_input, layout, keep, top) +
+                        [_sound(audio_src, normalise, dur)])
     f = []
     if cam:
         g = game_box(sw, sh, True, cam_raw, keep, top)
@@ -126,12 +147,7 @@ def _graph(sw: int, sh: int, cam: dict | None, cam_raw: dict | None, dur: float,
     fade_at = max(0.0, hook_s - HOOK_FADE)
     f.append(f"[{hook_input}:v]format=rgba,fade=t=out:st={fade_at:.3f}:d={HOOK_FADE}:alpha=1[hook]")
     f.append(f"[{last}][hook]overlay={hook_xy[0]}:{hook_xy[1]}:eof_action=pass,format=yuv420p[vout]")
-    audio = f"[{audio_src}]aresample=48000"
-    if normalise:
-        audio += f",{normalise},aresample=48000"
-    audio += (f",apad,atrim=0:{dur:.3f},afade=t=in:st=0:d={FADE},"
-              f"afade=t=out:st={max(0.0, dur - FADE):.3f}:d={FADE}[aout]")
-    f.append(audio)
+    f.append(_sound(audio_src, normalise, dur))
     return ";".join(f)
 
 
@@ -160,10 +176,14 @@ def _render(video: Path, a: float, b: float, hook: str, words: list[dict], cam_r
             top: float = 0.0) -> dict:
     dur = b - a
     sw, sh = info["w"], info["h"]
-    cam = fit_cam(cam_raw, sw, sh)
+    layout = (moment or {}).get("layout")              # a format's own picture (top5.py): its webcam box's shape
+    cam = fit_cam(cam_raw, sw, sh, layout["cam"][2] / layout["cam"][3] if layout else None)
     zoom_win, zoom_note = zoom.window(moment, a, b, cam, video, sw)
-    hook_s = min(float(hook_hold or setting("hook_seconds") or 3.0), dur)   # hook_hold: the pill stays longer
-    hook_png, hx, hy = overlays.hook_png(hook, work / "hook.png")
+    if layout:                                         # its overlay (title, list) covers the whole Short: no pill
+        hook_s, (hook_png, hx, hy) = dur, (Path(layout["png"]), 0, 0)
+    else:
+        hook_s = min(float(hook_hold or setting("hook_seconds") or 3.0), dur)   # hook_hold: the pill stays longer
+        hook_png, hx, hy = overlays.hook_png(hook, work / "hook.png")
     cap_list = overlays.caption_track(words, a, b, work)
 
     cmd = [ffmpeg(), "-hide_banner", "-nostdin", "-y", "-ss", f"{a:.3f}", "-t", f"{dur:.3f}", "-i", str(video)]
@@ -182,7 +202,7 @@ def _render(video: Path, a: float, b: float, hook: str, words: list[dict], cam_r
         idx += 1
     avoid = {k: float(cam_raw[k]) for k in ("x", "y", "w", "h")} if cam else None
     graph = _graph(sw, sh, cam, avoid, dur, cap_input, hook_input, (hx, hy), hook_s, audio_src, normalise, keep, zoom_win,
-                   top)
+                   top, layout)
     cmd += ["-filter_complex", graph, "-map", "[vout]", "-map", "[aout]", "-t", f"{dur:.3f}",
             "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
             "-profile:v", "high", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
@@ -330,7 +350,7 @@ def _game_area(video: Path, a: float, b: float, words: list[dict], cam: dict | N
     sw, sh = info["w"], info["h"]
     fitted = fit_cam(cam, sw, sh)
     avoid = {k: float(cam[k]) for k in ("x", "y", "w", "h")} if fitted else None
-    g = game_box(sw, sh, bool(fitted), avoid)
+    g = game_box(sw, sh, bool(fitted), avoid, size=_game_size(moment, bool(fitted)))
     seen = burned.look(video, a, b, g["x"] / sw, (g["x"] + g["w"]) / sw, words)
     subs, bars = seen["subs"], seen["bars"]
     notes = []
@@ -415,7 +435,7 @@ def build_short(video: Path, a: float, b: float, hook: str, caption: str, words:
         cam_in_game = 0.0
         if made["cam"]:                                      # how much of the game crop is the webcam (qc: game_clear)
             raw = {k: float(cam[k]) for k in ("x", "y", "w", "h")}
-            g = game_box(info["w"], info["h"], True, raw, keep, top)
+            g = game_box(info["w"], info["h"], True, raw, keep, top, _game_size(moment, True))
             ox = max(0.0, min(g["x"] + g["w"], raw["x"] + raw["w"]) - max(g["x"], raw["x"]))
             oy = max(0.0, min(g["y"] + g["h"], raw["y"] + raw["h"]) - max(g["y"], raw["y"]))
             cam_in_game = round(ox * oy / (g["w"] * g["h"]), 4)
@@ -428,6 +448,7 @@ def build_short(video: Path, a: float, b: float, hook: str, caption: str, words:
                "moment": moment or {}, "silence_problem": silence_problem,
                "cuts": [c for c in cuts if a + 0.3 < c < b - 0.3], "cuts_on_cam": cuts_on_cam,
                "zoom": made.get("zoom"), "zoom_note": made.get("zoom_note"), "replay": rep, "cam_in_game": cam_in_game}
+        ctx["layout"] = (moment or {}).get("layout")     # format 3: where its webcam and gameplay sit (qc)
         want = b - a if rep is None else rep["main_s"] + rep.get("replay_s", 0.0)   # real lengths of both parts
         result["seconds"] = round(want, 2)
         ok, qc_notes, measured, checks = qc.check(mp4, want, setting("max_short_s"), ctx)

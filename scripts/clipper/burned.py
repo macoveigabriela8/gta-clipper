@@ -273,14 +273,19 @@ def left_in_short(mp4: Path, dur: float, skip: tuple[float, float] | None = None
     return {"top": round(min(real), 3), "frames": hit, "of": len(frames)}
 
 
-def bars_in_short(mp4: Path, dur: float, band_top: int, skip: tuple[float, float] | None = None) -> dict | None:
+def bars_in_short(mp4: Path, dur: float, band_top: int, skip: tuple[float, float] | None = None,
+                  box: list | None = None) -> dict | None:
     """QA on the finished Short: a black letterbox bar at the top or bottom of the gameplay (below the webcam band
-    when there is one)? {"top", "bottom" (shares of the gameplay's height), "frames", "of"} or None."""
+    when there is one, or inside `box` = x, y, w, h on the 1080 x 1920 Short: a layout's bare gameplay, top5.py)?
+    {"top", "bottom" (shares of the gameplay's height), "frames", "of"} or None."""
     times = [float(t) for t in np.linspace(0.4, max(0.5, dur - 0.4), 16)]
     times = [t for t in times if not (skip and skip[0] <= t <= skip[1])] or times
     frames = grab_frames(Path(mp4), times, 540)
     if not frames:
         return None
-    y0 = round(frames[0].height * band_top / 1920)
-    found = _bars([f.crop((0, y0, f.width, f.height)) for f in frames])
+    fw, fh = frames[0].size
+    area = (0, round(fh * band_top / 1920), fw, fh)
+    if box:
+        area = tuple(round(v * fw / 1080) for v in (box[0], box[1], box[0] + box[2], box[1] + box[3]))
+    found = _bars([f.crop(area) for f in frames])
     return found if found["top"] or found["bottom"] else None

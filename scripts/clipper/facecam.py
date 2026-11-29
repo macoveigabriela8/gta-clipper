@@ -52,6 +52,7 @@ LINE_SHARE = 0.6            # a webcam side = a fixed straight line along 60%+ o
 REACH = 4.5                 # look for the webcam's sides up to 4.5 face-widths from the face
 NEARBY_S = 90.0             # too few face hits in the moment: read the stream 90 s around it (the webcam doesn't move)
 CHANGE_MAX = 0.09           # mean change of the webcam box over the clip (0-1): webcams 0.02-0.06, a game close-up 0.10
+BLACK_STRIP = (10, 24)      # a stream layout's black bar: median under 10, 95% of it under 24 (0-255), like a letterbox
 GAME_MIN, GAME_STEP = 4.0, 4.0   # beyond a webcam side the game changes 4+ (0-255) and 4x more than the room inside
 
 
@@ -143,6 +144,33 @@ def webcam_rect(face: tuple[float, float, float, float], vert: np.ndarray, horz:
     return (x0, y0, x1, y1), lines
 
 
+def off_black(still: np.ndarray, box: tuple[int, int, int, int], flush: tuple[bool, bool, bool, bool]
+              ) -> tuple[int, int, int, int]:
+    """The box (x0, y0, x1, y1) stepped off pure black strips on its sides that sit flush with the picture's edge
+    (left, top, right, bottom). A stream layout's black bar beside the webcam stands still like the room and has no
+    line to measure, so the side walk runs over it to the edge: a black band on top of the face. `still` = the
+    median frame (grey). At most 30% of the box per side; 2 px further in so no dark sliver stays."""
+    x0, y0, x1, y1 = box
+    g = still[y0:y1, x0:x1].astype(np.float32)
+    if g.size == 0:
+        return box
+    black = lambda v: v.size > 0 and np.median(v) < BLACK_STRIP[0] and np.percentile(v, 95) < BLACK_STRIP[1]
+    h, w = g.shape
+    t = l = 0
+    b, r = h, w
+    while flush[1] and t < 0.3 * h and black(g[t]):
+        t += 1
+    while flush[3] and b > 0.7 * h and black(g[b - 1]):
+        b -= 1
+    while flush[0] and l < 0.3 * w and black(g[:, l]):
+        l += 1
+    while flush[2] and r > 0.7 * w and black(g[:, r - 1]):
+        r -= 1
+    t, l = t + 2 if t else 0, l + 2 if l else 0
+    b, r = b - 2 if b < h else h, r - 2 if r < w else w
+    return x0 + l, y0 + t, x0 + r, y0 + b
+
+
 def _clusters(boxes: list[tuple], tol: float) -> list[tuple[list, set]]:
     """Faces that sit in the same spot (centre within tol, similar size), biggest groups first, one per spot."""
     groups = []
@@ -190,7 +218,8 @@ def _find(video: Path, a: float, b: float, n: int, sample_w: int) -> tuple[dict 
             if len(hit) < 3 or quarter(hit) < 2:
                 continue
             (x0, y0, x1, y1), lines = rect
-            crop = (x0, y0, x1, y1)
+            still = np.median(np.stack([np.asarray(fr.convert("L")) for fr in frames]), axis=0)
+            crop = off_black(still, (x0, y0, x1, y1), (x0 <= 1, y0 <= 1, x1 >= fw - 2, y1 >= fh - 2))
         else:                                        # no frame found: the face alone must be steady and always there
             if k > 0 or len(hit) < max(4, int(0.35 * len(frames))) or quarter(hit) < 3:
                 continue
