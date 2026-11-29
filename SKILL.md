@@ -44,7 +44,7 @@ This skill's folder is the one holding this SKILL.md (normally `~/.claude/skills
    still say "only the Top 5" or "full gameplay". Top 5 rules and its plan shape: `reference/cutting-sop.md` § 7.
    Per moment, one extra at most (say it in the same line, e.g. "#2 with a reaction zoom"): **reaction zoom**
    `"zoom": true` when the streamer's face IS the punchline (a scream, laugh or stunned stare right at the payoff;
-   needs a webcam; drop it if `zoom_sharp` warns or the face looks mushy) · **instant replay** `"replay": true` when
+   needs a webcam, never a hand-set `"cam"`; drop it if `zoom_sharp` warns or the face looks mushy) · **instant replay** `"replay": true` when
    the payoff is fast and visual (a crash, a fall, a shot; not a line of words). Both need `"payoff_at"`. § 8 / § 9.
    **Story** (format 6, see "The story" below): offer one when the user asks for it, or when the stream tells a clear
    story (a chase, a heist, a mission with a twist) but the streamer is quiet or has no webcam: "…plus one story Short:
