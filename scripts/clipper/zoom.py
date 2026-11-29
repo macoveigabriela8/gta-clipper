@@ -1,14 +1,14 @@
-"""Format 4, Reaction zoom: at the payoff the Short cuts to the streamer's webcam, full screen and wide, then
-pushes in fast onto the face and holds it tight with a hand-held shake (1.8 s in all), then the split layout comes
-back, or the Short ends on the face. The move, measured frame by frame on a viral reaction-zoom reel:
-  0.00-0.25 s  wide: the whole webcam, the face ~28-40% of the screen's width
-  0.25-0.80 s  the push: the face grows 2-3x, easing out (two thirds of it in the first half), motion-blurred
-               once the webcam covers the screen
-  0.80 s-end   tight: the face ~85% of the width, the picture keeps shaking, creeping in another 8%
+"""Format 4, Reaction zoom: at the payoff the Short cuts to the streamer's webcam, full screen, then pushes in fast
+onto the face and holds it tight with a hand-held shake (1.8 s in all), then the split layout comes back, or the
+Short ends on the face. The move, measured frame by frame on a viral reaction-zoom reel:
+  0.00-0.25 s  wide: the widest 9:16 crop of the webcam fills the screen (the face and the room around it)
+  0.25-0.80 s  the push onto the face, easing out (two thirds of it in the first half); no frame blending
+  0.80 s-end   tight: the face fills most of the width, the picture keeps shaking, creeping in another 4%
   no flash, no added sound: the streamer's own scream carries it.
-Streamers sit close to their webcams: a full-height 9:16 slice of one already shows the face 60-70% wide, so
-there is no wide shot to push in from. The wide beat shows the whole webcam across the screen instead (a blurred,
-darkened copy of it fills above and below, gone ~0.1 s into the push, once the webcam covers the height).
+Every pixel on screen comes from the webcam (QA zoom_fill). How far it pushes is capped by the face's REAL detail: a
+soft webcam (a re-encoded compilation, motion blur) holds less detail than its pixel count says, so the cap counts
+screen pixels per real pixel of detail (MAX_BLOWUP). A webcam too soft for even the widest full-screen crop plus a
+real push gets no zoom and a note instead of a mushy face.
 A moment asks for it with "zoom": true; it needs "payoff_at" and a webcam. Also its QA, measured on the finished Short.
 render.py and qc.py only call window() / graph() / skip() / checks()."""
 from __future__ import annotations
@@ -26,25 +26,25 @@ from .paths import FPS, H, W, ffmpeg, seconds
 HOLD = 1.8            # seconds the zoom lasts: wide beat + push + tight hold
 MIN_LEFT = 0.8        # less Short than this after the payoff: no zoom (it would only flash)
 END_ON_FACE = 1.0     # less than this would be left after the hold: hold to the end instead (ends on the face)
-WIDE_S = 0.25         # the cut lands on the whole webcam for this long...
+WIDE_S = 0.25         # the cut lands on the widest full-screen crop for this long...
 PUSH_S = 0.55         # ...then the push onto the face takes this long (eases out)
-WIDE_FACE = 0.28      # wide: the face box is this share of the screen's width (never wider than the whole webcam)...
-MIN_BAND = 0.60       # ...but the webcam covers at least 60% of the height: less blurred fill above and below
-TIGHT = 0.85          # tight: the face box is this share of the width (more when the webcam must cover the height)
-PUSH_MIN = 1.8        # the push is 1.8x at least: it must read as a crash zoom
-MAX_BLOWUP = 13.0     # tight: one webcam pixel becomes at most 13 screen pixels (the old still zoom: ~11)
-CREEP = 0.08          # the tight hold keeps creeping in by this much
+WIDE_Z = 1.05         # the wide beat sits 5% in, so the shake never reaches past the webcam's crop
+TIGHT = 0.90          # after the push the face box is this share of the screen's width (when the detail allows)
+PUSH_MIN = 1.35       # a push under 1.35x doesn't read as a move: then no zoom (with a note)
+CREEP = 0.04          # the tight hold keeps creeping in by this much
+MAX_BLOWUP = 19.0     # at its tightest one pixel of the face's real detail becomes at most 19 screen pixels
+                      # (measured: a sharp 1080p stream webcam ~18 = fine; a soft compilation webcam 32 = mush)
+DETAIL_KEEP = 0.85    # a face shown at 1/s of its size keeping 85% of its edge detail = s source pixels per real one
 SHAKE_X, SHAKE_Y = 0.020, 0.012  # shake size, share of the screen's width / height (two uneven wobbles, 6-13 Hz)
 FACE_Y = 0.42         # once tight, the face's middle sits at 42% of the height (our captions drop to 80%)
-BLUR = "1 2 1"        # motion blur on the push: each frame mixed with its two neighbours
 START_TOL = 0.3       # QA: the cut to the face lands this close to the payoff
 FACE_MIN_W = 0.30     # QA: the face box is at least this share of the zoomed picture's width...
 FACE_MAX_W = 1.15     # ...and at most this (a face box this much wider than the screen = only part of the face)
-SOFT_UPSCALE = 9.0    # QA: the webcam blown up more than this looks soft
+FILL_MAX = 0.02       # QA: at most 2% of the screen may show anything but webcam pixels (a blurred fill, a pad)
 CAPTION_Y = 0.80      # during the zoom our captions drop to here (centre, share of the height): off the eyes and mouth
-MOTION_PUSH = 1.4     # QA, on the finished Short: the picture grows 1.4x or more inside the zoom...
-MOTION_PUSH_S = 1.2   # ...and 1.4x bigger within 1.2 s of the cut (a fast push, not a drift)...
-MOTION_SHAKE = 0.012  # ...and once tight it keeps shaking: median 1.2% of the width per frame (ours ~2.2%; the
+MOTION_PUSH = 1.3     # QA, on the finished Short: the picture gets 1.3x bigger or more...
+MOTION_PUSH_S = 1.2   # ...within 1.2 s of the cut (a fast push, not a drift)...
+MOTION_SHAKE = 0.012  # ...and once tight it keeps shaking: median 1.2% of the width per frame (ours ~2.5%; the
                       # old still zoom 0.2-0.9%, only the streamer's own head moving)
 MOTION_BAND = (0.22, 0.72)  # QA reads the motion between these heights: under the hook, above our captions
 MATCH_MIN = 12        # QA: two frames match when 12+ features agree on one scale + shift
@@ -73,36 +73,57 @@ def _source_faces(video: Path, cam: dict, times: list[float], src_w: int
     return out
 
 
+def detail_scale(face: np.ndarray) -> float:
+    """Source pixels per pixel of REAL detail in a grey face crop (native pixels): the face is shrunk by 1.25, 1.5,
+    ... 8 and blown back up; s = the shrink where only DETAIL_KEEP of its edge detail is left (interpolated). A sharp
+    1080p webcam face: ~1.5; a re-encoded, motion-blurred one: ~3 (it looks the same at a third of its size)."""
+    import cv2
+    img = np.asarray(face, np.float32)
+    h, w = img.shape[:2]
+    edge = lambda a: float(np.mean(np.abs(np.diff(a, axis=0))) + np.mean(np.abs(np.diff(a, axis=1))))
+    e0 = edge(img)
+    if e0 < 1e-3 or min(h, w) < 16:
+        return 1.0
+    prev_f, prev_k = 1.0, 1.0
+    for f in (1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0):
+        small = cv2.resize(img, (max(2, round(w / f)), max(2, round(h / f))), interpolation=cv2.INTER_AREA)
+        k = edge(cv2.resize(small, (w, h), interpolation=cv2.INTER_CUBIC)) / e0
+        if k < DETAIL_KEEP:
+            return round(prev_f + (f - prev_f) * (prev_k - DETAIL_KEEP) / max(1e-6, prev_k - k), 2)
+        prev_f, prev_k = f, k
+    return 8.0
+
+
+def _softness(video: Path, faces: list[tuple[float, tuple[float, float, float, float]]], src_w: int) -> float:
+    """The median detail_scale of the face boxes (time, box in source pixels), read at the source's own size."""
+    vals = []
+    for (t, f), fr in zip(faces, grab_frames(Path(video), [t for t, _ in faces], src_w)):
+        g = np.asarray(fr.convert("L"), np.float32)
+        pad = 0.15 * (f[1] - f[0])
+        x0, x1 = int(max(0, f[0] - pad)), int(min(g.shape[1], f[1] + pad))
+        y0, y1 = int(max(0, f[2] - pad)), int(min(g.shape[0], f[3] + pad))
+        if x1 - x0 >= 16 and y1 - y0 >= 16:
+            vals.append(detail_scale(g[y0:y1, x0:x1]))
+    return round(float(np.median(vals)), 2) if vals else 1.5
+
+
 def scale_at(z: dict, u: float) -> float:
-    """The zoom u seconds after the cut, without the shake (1 = the whole webcam across the screen's width).
-    graph() draws the same curve."""
+    """The zoom u seconds after the cut, without the shake (1 = the widest full-screen crop). graph() draws the
+    same curve."""
     p = min(1.0, max(0.0, (u - WIDE_S) / PUSH_S))
     rest = max(0.05, z["t1"] - z["t0"] - WIDE_S - PUSH_S)
     q = min(1.0, max(0.0, (u - WIDE_S - PUSH_S) / rest))
     return (z["z_wide"] + (z["z_tight"] - z["z_wide"]) * (1 - (1 - p) ** 2)) * (1 + CREEP * q)
 
 
-def _canvas(cam: dict) -> tuple[float, int, int]:
-    """(k, band_h, band_y): the webcam drawn across the 1080 x 1920 canvas, k screen pixels per webcam pixel."""
-    k = W / cam["w"]
-    bh = _even(cam["h"] * k)
-    return k, bh, (H - bh) // 2
-
-
 def view_at(z: dict, u: float) -> tuple[float, float, float, float]:
     """(x, y, w, h) in source pixels of what the screen shows u seconds after the cut (the shake left out): the
-    face's middle at the centre and FACE_Y, kept inside the webcam once it covers the height (graph() does the
-    same). While it doesn't, the webcam sits in the middle and the view reaches past it (the blurred fill)."""
-    cam, f, s = z["cam"], z["focus"], scale_at(z, u)
-    k, bh, by = _canvas(cam)
-    fx, fy = (f["x"] - cam["x"]) * k, by + (f["y"] - cam["y"]) * k
-    vw, vh = W / s, H / s
-    vx = min(max(fx - vw / 2, 0.0), W - vw)
-    if vh <= bh:
-        vy = min(max(fy - FACE_Y * vh, by), by + bh - vh)
-    else:
-        vy = min(max(by + bh / 2 - vh / 2, 0.0), H - vh)
-    return cam["x"] + vx / k, cam["y"] + (vy - by) / k, vw / k, vh / k
+    face's middle at the centre and FACE_Y, always inside the crop (graph() clamps the same way)."""
+    c, f, s = z["crop"], z["focus"], scale_at(z, u)
+    vw, vh = c["w"] / s, c["h"] / s
+    vx = min(max(f["x"] - vw / 2, c["x"]), c["x"] + c["w"] - vw)
+    vy = min(max(f["y"] - FACE_Y * vh, c["y"]), c["y"] + c["h"] - vh)
+    return vx, vy, vw, vh
 
 
 def window(moment: dict | None, a: float, b: float, cam: dict | None, video: Path, src_w: int
@@ -126,36 +147,49 @@ def window(moment: dict | None, a: float, b: float, cam: dict | None, video: Pat
     t1 = t0 + HOLD
     if dur - t1 < END_ON_FACE:
         t1 = dur
-    faces = [f for f in _source_faces(video, cam, [pay + d for d in (0.1, 0.5, 0.9, 1.3)], src_w) if f]
-    return {"t0": round(t0, 3), "t1": round(t1, 3), "ends_on_face": t1 >= dur, "upscale": round(H / _even(cam["h"]), 1),
-            **framing(cam, faces), "video": str(video), "cam": dict(cam), "src_w": src_w}, ""
+    times = [pay + d for d in (0.1, 0.5, 0.9, 1.3)]
+    found = [(t, f) for t, f in zip(times, _source_faces(video, cam, times, src_w)) if f]
+    fr = framing(cam, [f for _, f in found], _softness(video, found, src_w) if found else 1.5)
+    if fr.get("too_soft"):
+        return None, (f"No zoom: this webcam is too soft for a full-screen close-up (a re-encoded or tiny webcam). "
+                      f"Filling the screen already blows the face's real detail up {fr['blowup_wide']:.0f}x, with no "
+                      f"room for a push under the {MAX_BLOWUP:.0f}x limit, so the moment keeps the split layout. For a "
+                      "reaction zoom, pick a moment from a sharper stream.")
+    return {"t0": round(t0, 3), "t1": round(t1, 3), "ends_on_face": t1 >= dur, **fr,
+            "video": str(video), "cam": dict(cam), "src_w": src_w}, ""
 
 
-def framing(cam: dict, faces: list[tuple[float, float, float, float]]) -> dict:
-    """The zooms from the face boxes seen just after the payoff (source pixels). Tight = the face TIGHT of the
-    screen's width, never blown up past MAX_BLOWUP, always far enough in that the webcam covers the height. Wide =
-    the face WIDE_FACE of the width with the webcam MIN_BAND of the height at least (never past the whole webcam),
-    and always PUSH_MIN or more below tight: a face that is big in its webcam starts with more fill instead."""
+def framing(cam: dict, faces: list[tuple[float, float, float, float]], softness: float) -> dict:
+    """The crop and the zooms from the face boxes seen just after the payoff (source pixels) and the face's
+    softness (detail_scale). Crop = the widest 9:16 crop of the webcam (its full height), centred on the face.
+    Tight = the face TIGHT of the screen's width (PUSH_MIN past the wide beat at least), but its real detail is
+    never blown up past MAX_BLOWUP, creep included. Too little room for PUSH_MIN: {"too_soft": True, ...}."""
+    ch = _even(cam["h"])
+    cw = _even(ch * W / H)
     cx = float(np.median([(f[0] + f[1]) / 2 for f in faces])) if faces else cam["x"] + cam["w"] / 2
     cy = float(np.median([(f[2] + f[3]) / 2 for f in faces])) if faces else cam["y"] + cam["h"] * 0.4
-    share = float(np.median([f[1] - f[0] for f in faces])) / cam["w"] if faces else 0.25   # of the webcam's width
-    k, bh, _ = _canvas(cam)
-    full = H / bh                                       # from this zoom on the webcam covers the screen's height
-    z_tight = max(min(TIGHT / share, MAX_BLOWUP / k), full * 1.02, PUSH_MIN)
-    z_wide = max(1.0, min(full, max(WIDE_FACE / share, MIN_BAND * full), z_tight / PUSH_MIN))
-    return {"z_wide": round(z_wide, 3), "z_tight": round(z_tight, 3), "push": round(z_tight / z_wide, 2),
-            "face_share": round(share, 3), "focus": {"x": round(cx, 1), "y": round(cy, 1)}}
+    x0 = _even(min(max(cam["x"], cx - cw / 2), cam["x"] + cam["w"] - cw))
+    share = float(np.median([f[1] - f[0] for f in faces])) / cw if faces else 0.5   # of the crop's width
+    upscale = H / ch                                    # screen pixels per source pixel at zoom 1
+    cap = MAX_BLOWUP / (upscale * softness * (1 + CREEP))
+    z_tight = round(min(max(TIGHT / share, WIDE_Z * PUSH_MIN), cap), 3)
+    out = {"crop": {"x": x0, "y": cam["y"], "w": cw, "h": ch}, "upscale": round(upscale, 1),
+           "softness": round(softness, 2), "z_wide": WIDE_Z, "z_tight": z_tight, "push": round(z_tight / WIDE_Z, 2),
+           "face_share": round(share, 3), "focus": {"x": round(cx, 1), "y": round(cy, 1)},
+           "blowup_wide": round(upscale * softness * WIDE_Z, 1),
+           "blowup": round(upscale * softness * z_tight * (1 + CREEP), 1)}
+    if z_tight < WIDE_Z * PUSH_MIN - 1e-6:
+        out["too_soft"] = True
+    return out
 
 
 def graph(src: str, base: str, out: str, z: dict) -> str:
-    """Filter chain: [src] (the raw video, a split branch) -> the webcam across a 1080 x 1920 canvas (a blurred,
-    darkened copy behind it), zoomed along scale_at / view_at with the shake, motion-blurred during the push (once
-    the webcam covers the screen), laid over [base] between t0 and t1. zoompan's x / y are canvas pixels before
-    the zoom, so the shake (screen pixels) is divided by the zoom."""
-    cam, f = z["cam"], z["focus"]
-    cw, ch = _even(cam["w"]), _even(cam["h"])
-    k, bh, by = _canvas(cam)
-    fx, fy = (f["x"] - cam["x"]) * k, by + (f["y"] - cam["y"]) * k
+    """Filter chain: [src] (the raw video, a split branch) -> the crop blown up to the full screen, zoomed along
+    scale_at / view_at with the shake (no frame blending: it would show a double image), laid over [base] between
+    t0 and t1. zoompan's x / y are pixels of the blown-up crop before the zoom, so the shake (screen pixels) is
+    divided by the zoom."""
+    c, f = z["crop"], z["focus"]
+    fx, fy = (f["x"] - c["x"]) * W / c["w"], (f["y"] - c["y"]) * H / c["h"]
     f0 = round(z["t0"] * FPS)
     u = f"((in-{f0})/{FPS})"
     rest = max(0.05, z["t1"] - z["t0"] - WIDE_S - PUSH_S)
@@ -165,19 +199,9 @@ def graph(src: str, base: str, out: str, z: dict) -> str:
     sx = f"{SHAKE_X * W:.1f}*(0.6*sin(2*PI*7.3*{u})+0.4*sin(2*PI*12.9*{u}+1.7))"
     sy = f"{SHAKE_Y * H:.1f}*(0.6*sin(2*PI*6.1*{u}+0.9)+0.4*sin(2*PI*11.3*{u}+2.4))"
     xexp = f"clip({fx:.1f}-iw/zoom/2+{sx}/zoom,0,iw-iw/zoom)"
-    yexp = (f"if(lte(ih/zoom,{bh}),clip({fy:.1f}-{FACE_Y}*ih/zoom+{sy}/zoom,{by},{by + bh}-ih/zoom),"
-            f"clip({by + bh / 2:.1f}-ih/zoom/2+{sy}/zoom,0,ih-ih/zoom))")
-    # blur only once the webcam covers the screen: a blurred fill edge mixed over 3 frames turns into stripes
-    e = min(1.0, max(0.0, (H / bh - zw) / max(1e-6, zt - zw)))
-    p0, p1 = z["t0"] + WIDE_S + (1 - math.sqrt(1 - e)) * PUSH_S + 1 / FPS, z["t0"] + WIDE_S + PUSH_S
-    return (f"[{src}]crop={cw}:{ch}:{cam['x']}:{cam['y']},split=2[zc1][zc2];"
-            f"[zc1]scale={W}:{bh}:flags=lanczos,setsar=1[zcam];"
-            f"[zc2]scale={W // 2}:{H // 2}:force_original_aspect_ratio=increase,crop={W // 2}:{H // 2},"
-            f"gblur=sigma=24,eq=brightness=-0.05,scale={W}:{H}:flags=bicubic,setsar=1[zbg];"
-            f"[zbg][zcam]overlay=0:{by}[zcanvas];"
-            f"[zcanvas]zoompan=z='{zexp}':x='{xexp}':y='{yexp}':d=1:s={W}x{H}:fps={FPS},split=2[zsharp][zmix];"
-            f"[zmix]tmix=frames=3:weights='{BLUR}'[zblur];"
-            f"[zsharp][zblur]overlay=0:0:enable='between(t,{p0:.3f},{p1:.3f})'[zface];"
+    yexp = f"clip({fy:.1f}-{FACE_Y}*ih/zoom+{sy}/zoom,0,ih-ih/zoom)"
+    return (f"[{src}]crop={c['w']}:{c['h']}:{c['x']}:{c['y']},scale={W}:{H}:flags=lanczos,setsar=1,"
+            f"zoompan=z='{zexp}':x='{xexp}':y='{yexp}':d=1:s={W}x{H}:fps={FPS}[zface];"
             f"[{base}][zface]overlay=0:0:enable='between(t,{z['t0']:.3f},{z['t1']:.3f})'[{out}]")
 
 
@@ -277,6 +301,65 @@ def _grey_frames(mp4: Path, a: float, b: float, width: int = 240) -> list[np.nda
     return list(np.frombuffer(p.stdout[:n * width * h], np.uint8).reshape(n, h, width)) if n else []
 
 
+def screen_map(short: np.ndarray, src_cam: np.ndarray, hint: float) -> dict | None:
+    """Where a grey Short frame comes from in the grey webcam crop of the source at the same instant (native
+    pixels): ORB features + RANSAC similarity. hint = the expected Short pixels per source pixel (tried x0.7 and
+    x1.4 too). Returns {"fill": share of the screen that maps outside the webcam (a blurred fill, a pad),
+    "scale": Short pixels per source pixel, "inliers"}, or None when nothing matches."""
+    import cv2
+    clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(4, 4))
+    orb = cv2.ORB_create(2000, nlevels=8, fastThreshold=3, edgeThreshold=11, patchSize=11)
+    bf = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True)
+    ch, cw = src_cam.shape[:2]
+    src2 = clahe.apply(cv2.resize(src_cam, (cw * 2, ch * 2), interpolation=cv2.INTER_CUBIC))
+    ks, ds = orb.detectAndCompute(src2, None)
+    best = None
+    for h in (hint, hint * 0.7, hint * 1.4):
+        r = 2.0 / h                                      # Short pixels -> "2x source" pixels
+        sh, sw = short.shape[:2]
+        small = clahe.apply(cv2.resize(short, (max(16, round(sw * r)), max(16, round(sh * r))),
+                                       interpolation=cv2.INTER_AREA))
+        kq, dq = orb.detectAndCompute(small, None)
+        if dq is None or ds is None or len(kq) < 8:
+            continue
+        m = bf.match(dq, ds)
+        if len(m) < 8:
+            continue
+        pa = np.float32([kq[x.queryIdx].pt for x in m])
+        pb = np.float32([ks[x.trainIdx].pt for x in m])
+        M, inl = cv2.estimateAffinePartial2D(pa, pb, method=cv2.RANSAC, ransacReprojThreshold=3.0)
+        if M is None or not np.isfinite(M).all() or int(inl.sum()) < 15 or (best and int(inl.sum()) <= best[2]):
+            continue
+        best = (M, r, int(inl.sum()))
+    if not best:
+        return None
+    M, r, n = best
+    sh, sw = short.shape[:2]
+    gx, gy = np.meshgrid(np.linspace(0, sw - 1, 27) * r, np.linspace(0, sh - 1, 48) * r)
+    px = (M[0, 0] * gx + M[0, 1] * gy + M[0, 2]) / 2.0                    # each screen point in source pixels
+    py = (M[1, 0] * gx + M[1, 1] * gy + M[1, 2]) / 2.0
+    tol_x, tol_y = 0.015 * cw, 0.015 * ch
+    out = (px < -tol_x) | (px > cw + tol_x) | (py < -tol_y) | (py > ch + tol_y)
+    m_scale = float(np.hypot(M[0, 0], M[1, 0]))       # 2x-source pixels per small-Short pixel
+    return {"fill": round(float(out.mean()), 3), "scale": round(2.0 / (m_scale * r), 2), "inliers": n}
+
+
+def _measure_screen(mp4: Path, z: dict, a: float, span: float) -> list[dict]:
+    """screen_map at 7 moments of the zoom (the wide beat, the push, the hold), Short read at 540 px wide."""
+    us = sorted({round(min(u, span - 0.08), 2) for u in (0.05, 0.15, 0.35, 0.55, 0.85, span * 0.65, span - 0.08)})
+    shorts = grab_frames(Path(mp4), [z["t0"] + u for u in us], W // 2)
+    srcs = grab_frames(Path(z["video"]), [a + z["t0"] + u for u in us], z["src_w"])
+    cam = z["cam"]
+    found = []
+    for u, sf, src in zip(us, shorts, srcs):
+        crop = src.crop((int(cam["x"]), int(cam["y"]), int(cam["x"] + cam["w"]), int(cam["y"] + cam["h"])))
+        hint = H / z["crop"]["h"] * scale_at(z, u) / 2   # at 540 px wide
+        got = screen_map(np.asarray(sf.convert("L")), np.asarray(crop.convert("L")), hint)
+        if got:
+            found.append(dict(got, u=u, scale=round(got["scale"] * 2, 2)))   # scale back to the 1080 px screen
+    return found
+
+
 def checks(mp4: Path, ctx: dict, dur: float) -> list[dict]:
     """QA of the zoom, only for a moment with "zoom": true."""
     moment = ctx.get("moment") or {}
@@ -333,7 +416,23 @@ def checks(mp4: Path, ctx: dict, dur: float) -> list[dict]:
         f"reached {when}; needs {MOTION_PUSH_S} s or less) and shakes {mv['shake']:.1%} of the width per frame "
         f"once tight (needs {MOTION_SHAKE:.1%}+): a near-still face. Make it again with this version of the skill; "
         "still failing, look at the zoom on the QA sheet.")
-    add("zoom_sharp", z["upscale"] <= SOFT_UPSCALE,
-        "" if z["upscale"] <= SOFT_UPSCALE else f"The webcam is blown up {z['upscale']:.1f}x for the zoom (tiny "
-        'webcam): the face may look mushy. If it does on the QA sheet, remove "zoom" from this moment.')
+
+    # Every pixel on screen is webcam, and its real detail isn't blown up to mush: each zoom frame is matched to
+    # the source webcam at the same instant (what lands outside the webcam = a fill or a pad; the scale x the
+    # face's softness = the real blow-up).
+    shots = _measure_screen(mp4, z, a, span)
+    worst = max(shots, key=lambda m: m["fill"]) if shots else None
+    filled = len(shots) >= 3 and worst["fill"] <= FILL_MAX
+    add("zoom_fill", filled,
+        "" if filled else (f"Only {len(shots)} of 7 zoom frames could be matched to the webcam: can't tell what fills "
+                           "the screen. Look at the zoom on the QA sheet." if len(shots) < 3 else
+                           f"{worst['fill']:.0%} of the screen isn't webcam {worst['u']:.2f} s into the zoom (a "
+                           "blurred fill or a pad around the webcam): the zoom must fill the whole frame. Make it "
+                           "again with this version of the skill."))
+    blow = max((m["scale"] for m in shots), default=z["upscale"] * scale_at(z, span)) * z.get("softness", 1.0)
+    sharp = blow <= MAX_BLOWUP * 1.1                         # 10% measuring room
+    add("zoom_sharp", sharp,
+        "" if sharp else f"At its tightest the zoom blows the face's real detail up {blow:.0f}x (most {MAX_BLOWUP:.0f}x"
+        f"; this webcam holds one real pixel per {z.get('softness', 1.0):.1f} of its pixels): the face looks mushy. "
+        'If it does on the QA sheet, remove "zoom" from this moment.')
     return out

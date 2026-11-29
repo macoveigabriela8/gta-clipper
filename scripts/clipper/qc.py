@@ -49,7 +49,8 @@ RULES = {
     "ranks": "fail", "item_length": "fail", "items_apart": "fail", "item_payoff": "fail", "badge_visible": "fail",
     "total_length": "warn", "labels": "warn", "item_edges": "warn", "whoosh": "warn",
     # reaction zoom (zoom.py)
-    "zoom": "warn", "zoom_window": "fail", "zoom_face": "fail", "zoom_motion": "fail", "zoom_sharp": "warn",
+    "zoom": "warn", "zoom_window": "fail", "zoom_face": "fail", "zoom_motion": "fail", "zoom_fill": "fail",
+    "zoom_sharp": "warn",
     # instant replay (replay.py)
     "replay_length": "fail", "replay_matches": "fail", "replay_badge": "fail",
 }
