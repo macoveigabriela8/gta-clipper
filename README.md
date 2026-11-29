@@ -4,7 +4,7 @@ One stream link in, finished vertical Shorts out: the streamer's face on top, th
 black hook pill as the first thing on screen. Or a story Short: a free voice tells a short story about your gameplay
 over the full screen. Free, runs on your own Mac or Windows PC.
 
-![The 5 kinds of Short: streamer moments, full gameplay, Top 5 countdown, reaction zoom, instant replay](assets/formats.jpg)
+![The 6 kinds of Short: streamer moments, full gameplay, Top 5 countdown, reaction zoom, instant replay, story](assets/formats.jpg)
 
 ## Install: paste this one sentence into the Claude app (Code tab)
 
