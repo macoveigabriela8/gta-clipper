@@ -52,7 +52,7 @@ Formulas: **He thought X…** · **Stakes** ("He just paid 25K for this truck") 
 | `silence` | no 2 s+ of dead air (under -35 dB on the finished Short) and no muted stretch in the source | ✗ |
 | `black` | no black picture over 1 s | ✗ |
 | `frozen` | the picture never stands still 2.5 s+ | ✗ |
-| `no_double_captions` | no text rows left low in the gameplay (same height in 2+ frames, a frame every 0.5 s; only text-shaped rows count: 5x+ as long as tall, many letter strokes, so a wing or a cage bar doesn't) | ✗ |
+| `no_double_captions` | no text rows left low in the gameplay (same height in 2+ frames, a frame every 0.5 s; only text counts: pieces with many letter strokes, words side by side on one baseline make a line; a short word must change between frames (a caption), so a wing, a cage bar or a fixed "JUMP" button prompt doesn't) | ✗ |
 | `no_black_bars` | no black letterbox bar (2%+ of the height, pure black, the same height in 25%+ of frames) at the top or bottom of the gameplay | ✗ |
 | `webcam` | top band: a whole face (not cut by the edge) in 50%+ of frames, background change 0.12 or less | ✗ |
 | `cam_border` | no straight frame line along the band's edges (the webcam's border or the game cut in) | ! |
