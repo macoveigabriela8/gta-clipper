@@ -193,6 +193,100 @@ def test_webcam_rect_skips_room_lines():
     assert x0 == 0 and abs(x1 - 240) <= 8 and abs(y0 - 40) <= 6 and abs(y1 - 174) <= 6, got
 
 
+# ---------- Top 5 in the ranked-list look (top5.py) ----------
+
+def _lists(seed: int, bright: bool) -> tuple:
+    """A made-up gameplay frame (bright sky or dark night) with no overlay, and the overlay's elements."""
+    from clipper import top5
+    rng = np.random.default_rng(seed)
+    base = np.clip(rng.normal(215 if bright else 25, 25, (1920, 1080, 3)), 0, 255).astype(np.uint8)
+    els = top5.list_layout("Ranking the wildest GTA 6 moments",
+                           {5: "Reunion hug", 4: "High five", 3: "Chopper getaway", 2: "Airboat jump", 1: "Airboat brawl"})
+    return Image.fromarray(base).convert("RGBA"), els
+
+
+def test_top5_order_shuffled_one_last():
+    from clipper import top5
+    for hook in ("Ranking the wildest GTA 6 moments", "5 wildest moments of GTA 6", "x", ""):
+        order = top5.play_order([5, 4, 3, 2, 1], hook)
+        assert sorted(order) == [1, 2, 3, 4, 5] and order[-1] == 1, order
+        assert order[:4] != [5, 4, 3, 2], f"not shuffled: {order}"
+        assert order == top5.play_order([5, 4, 3, 2, 1], hook), "the same hook must give the same order"
+    assert top5.play_order([5, 4, 3, 2, 1], "x", [4, 5, 3, 2, 1]) == [4, 5, 3, 2, 1]
+    # a bad hand-made order is played as given and caught by the checks (no frames needed without els)
+    pieces = [{"rank": r, "label": "Two words", "a": 10.0 * i, "b": 10.0 * i + 6, "payoff_at": 10.0 * i + 5,
+               "t0": 6.0 * i, "t1": 6.0 * i + 6} for i, r in enumerate([5, 1, 3, 3, 2])]
+    items = [{"rank": r} for r in (5, 4, 3, 2, 1)]
+    got = {c["check"]: c for c in top5.checks(items, pieces, [], "Ranking the wildest GTA 6 moments", 30.0,
+                                               Path("none.mp4"), Path("."))}
+    assert not got["rank_once"]["pass"] and "#3 twice" in got["rank_once"]["say"] and "#4 never" in got["rank_once"]["say"]
+    assert not got["one_last"]["pass"] and got["rank_once"]["level"] == got["one_last"]["level"] == "fail"
+    good = [dict(p, rank=r) for p, r in zip(pieces, [3, 5, 4, 2, 1])]
+    got = {c["check"]: c for c in top5.checks(items, good, [], "Ranking the wildest GTA 6 moments", 30.0,
+                                               Path("none.mp4"), Path("."))}
+    assert got["rank_once"]["pass"] and got["one_last"]["pass"]
+
+
+def test_top5_list_read_off_the_frame():
+    """The list drawn for one clip is read back right over a bright sky and a dark night; a wrong or missing list is
+    caught, and an empty label over bare gameplay never counts as drawn."""
+    from clipper import top5
+    order = [3, 5, 4, 2, 1]
+    for bright in (True, False):
+        base, els = _lists(1, bright)
+        seen = []
+        for k, rank in enumerate(order):
+            img = base.copy()
+            img.alpha_composite(Image.open(top5.overlay_png(els, order[:k], rank, Path(_tmp()) / "o.png")))
+            seen.append(top5.list_states(np.asarray(img.convert("RGB")), els))
+        hidden, wrong = top5.list_problems(seen, order)
+        assert not hidden and not wrong, (bright, hidden, wrong, seen)
+        assert seen[2]["labels"] == {1: "off", 2: "off", 3: "on", 4: "lit", 5: "on"}, seen[2]
+        bare = top5.list_states(np.asarray(base.convert("RGB")), els)
+        assert bare["numbers"] == [] and set(bare["labels"].values()) == {"off"}, bare
+        _, wrong = top5.list_problems(seen[:1] + seen[2:3], [3, 5])     # #5 plays but the frame lights #4
+        assert wrong and "label 4 is lit" in wrong[0], wrong
+        hidden, _ = top5.list_problems([bare], [3])
+        assert hidden, "a frame without the list must fail list_visible"
+
+
+def test_top5_labels_fit_left_of_the_webcam():
+    from clipper import top5
+    _, els = _lists(2, True)
+    for r, kinds in els["labels"].items():
+        e = kinds["on"]
+        assert e["x"] + e["dx"] + e["w"] <= top5.CAM[0] - top5.CAM_GAP + 1, (r, e["x"], e["w"])
+    long = top5.list_layout("Ranking the wildest GTA 6 moments", {1: "The longest label anyone ever wrote here"})
+    e = long["labels"][1]["on"]
+    assert long["label_cap"] == top5.LIST_MIN_CAP and e["x"] + e["dx"] + e["w"] <= top5.CAM[0] - top5.CAM_GAP + 1
+    title = els["title"]
+    assert len(title) == 2 and all(0 <= t["x"] and t["x"] + t["img"].width <= 1080 for t in title)
+
+
+def _tmp() -> str:
+    import tempfile
+    return tempfile.mkdtemp(prefix="gtaclip-test-")
+
+
+def test_webcam_box_steps_off_a_black_stream_bar():
+    """A stream layout's black bar above the webcam (no line to measure, still like the room): the box flush with
+    the picture's top steps down off it; a box not flush with an edge is left alone. The QA flags a black strip."""
+    rng = np.random.default_rng(5)
+    still = np.clip(rng.normal(90, 30, (540, 960)), 0, 255)
+    still[:34] = 2                                                    # the bar, 0-34 px at sample size
+    still[34:200, 700:960] = np.clip(rng.normal(120, 20, (166, 260)), 0, 255)   # the webcam's room under it
+    box = facecam.off_black(still, (700, 0, 960, 196), (False, True, True, False))
+    assert box[1] >= 34 and box[0] == 700 and box[2] == 960 and box[3] == 196, box
+    assert facecam.off_black(still, (700, 0, 960, 196), (False, False, True, False)) == (700, 0, 960, 196)
+    wall = np.linspace(70, 160, 250)[None, :] + np.linspace(-20, 20, 200)[:, None]   # a still room, a little noise
+    room = [Image.fromarray(np.clip(wall + rng.normal(0, 2, wall.shape), 0, 255).astype(np.uint8)).convert("RGB")
+            for _ in range(8)]
+    assert "top" not in qc._band_border(room)
+    for im in room:
+        im.paste((1, 1, 1), (0, 0, 250, 36))                          # the old box: 18% black on top
+    assert "top" in qc._band_border(room), qc._band_border(room)
+
+
 def main() -> int:
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     bad = 0

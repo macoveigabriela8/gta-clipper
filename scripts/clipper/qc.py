@@ -46,7 +46,8 @@ RULES = {
     "payoff": "fail", "link_end": "fail", "link_start": "warn", "clean_start": "warn", "clean_end": "warn",
     "moment_length": "warn", "talking": "warn", "hook": "warn",
     # Top 5 (top5.py)
-    "ranks": "fail", "item_length": "fail", "items_apart": "fail", "item_payoff": "fail", "badge_visible": "fail",
+    "ranks": "fail", "item_length": "fail", "items_apart": "fail", "item_payoff": "fail",
+    "list_visible": "fail", "list_lit": "fail", "rank_once": "fail", "one_last": "fail",
     "total_length": "warn", "labels": "warn", "item_edges": "warn", "whoosh": "warn",
     # reaction zoom (zoom.py)
     "zoom": "warn", "zoom_window": "fail", "zoom_face": "fail", "zoom_sharp": "warn",
@@ -65,9 +66,11 @@ def notes_of(checks: list[dict]) -> list[str]:
     return [("✗ " if c["level"] == "fail" else "! ") + c["say"] for c in checks if not c["pass"] and c["say"]]
 
 
-def _measure(mp4: Path, has_audio: bool) -> dict:
-    """One decode of the whole file: loudness + true peak (ebur128), silences, black and frozen stretches."""
-    v = f"[0:v]blackdetect=d={BLACK_MAX_S}:pix_th=0.10,freezedetect=n=-50dB:d={FREEZE_MAX_S}[v]"
+def _measure(mp4: Path, has_audio: bool, box: list | None = None) -> dict:
+    """One decode of the whole file: loudness + true peak (ebur128), silences, black and frozen stretches. `box`
+    (x, y, w, h): judge black / frozen on a layout's gameplay only, not its always-lit title and list (top5.py)."""
+    crop, pic = (f"crop={box[2]}:{box[3]}:{box[0]}:{box[1]},", ":pic_th=0.90") if box else ("", "")
+    v = f"[0:v]{crop}blackdetect=d={BLACK_MAX_S}:pix_th=0.10{pic},freezedetect=n=-50dB:d={FREEZE_MAX_S}[v]"
     if has_audio:
         graph = f"{v};[0:a]ebur128=peak=true,silencedetect=n={QUIET_DB}dB:d={SILENCE_MAX_S}[a]"
         maps = ["-map", "[v]", "-map", "[a]"]
@@ -93,21 +96,28 @@ def _measure(mp4: Path, has_audio: bool) -> dict:
     }
 
 
-def _look_at_bands(mp4: Path, dur: float, cam: bool, skip: tuple[float, float] | None = None) -> dict:
-    """Frames after the hook: is the top band a webcam (a whole face in most frames, the same room behind it:
-    change ~0.02-0.06, a game scene or a zoom changes more), and how dark is the gameplay?"""
+def _look_at_bands(mp4: Path, dur: float, cam: bool, skip: tuple[float, float] | None = None,
+                   layout: dict | None = None) -> dict:
+    """Frames after the hook: is the top band (or a layout's webcam box) a webcam (a whole face in most frames, the
+    same room behind it: change ~0.02-0.06, a game scene or a zoom changes more), and how dark is the gameplay?"""
     from .facecam import _faces
     start = 3.2 if dur > 7 else 0.3                  # after the hook pill
     times = zoom.outside([float(t) for t in np.linspace(start, max(start + 0.1, dur - 0.3), 12)], skip)
     frames = grab_frames(mp4, times, 540)
     if not frames:
         return {"of": 0}
-    band_h = round(frames[0].height * CAM_BAND / H) if cam else 0
-    game = [np.asarray(f.crop((0, band_h, f.width, f.height)).convert("L"), dtype=float) for f in frames]
+    fw, fh = frames[0].size
+    band_h = round(fh * CAM_BAND / H) if cam else 0
+    cam_box, game_box = (0, 0, fw, band_h), (0, band_h, fw, fh)
+    if layout:                                       # format 3: the webcam is a box inside the gameplay (top5.py)
+        px = lambda r: tuple(round(v * fw / W) for v in (r[0], r[1], r[0] + r[2], r[1] + r[3]))
+        cam_box, game_box = px(layout["cam"]), px(layout["game"])
+        band_h = cam_box[3] - cam_box[1]
+    game = [np.asarray(f.crop(game_box).convert("L"), dtype=float) for f in frames]
     dark = sum(1 for g in game if g.mean() < DARK_LUMA)
     out = {"of": len(frames), "dark_frames": dark}
     if cam:
-        bands = [f.crop((0, 0, f.width, band_h)) for f in frames]
+        bands = [f.crop(cam_box) for f in frames]
         whole = lambda y, fh: fh >= 0.12 * band_h and y > 2 and y + fh < band_h - 2
         out["face_frames"] = sum(1 for b in bands if any(whole(y, fh) for (_, y, _, fh) in _faces(b)))
         tiles = np.stack([np.asarray(b.convert("L").resize((48, 32)), dtype=float) for b in bands])
@@ -117,15 +127,21 @@ def _look_at_bands(mp4: Path, dur: float, cam: bool, skip: tuple[float, float] |
 
 
 def _band_border(bands) -> list[str]:
-    """Sides of the webcam band where a fixed straight line runs along its edge: the webcam's own border (or the
-    game around it) cut into the band because the box was a little too big."""
-    from .facecam import fixed_edges
+    """Sides of the webcam band where a fixed straight line runs along its edge, or a pure black strip lies along it:
+    the webcam's own border, the game around it or the stream's black bar cut into the band (the box too big)."""
+    from .facecam import BLACK_STRIP, fixed_edges
     vert, horz = fixed_edges(bands)
     h, w = vert.shape
     mx, my = max(2, int(w * BORDER_MARGIN)), max(2, int(h * BORDER_MARGIN))
     cols, rows = vert.mean(axis=0), horz.mean(axis=1)
     sides = {"left": cols[1:mx], "right": cols[w - mx:w - 1], "top": rows[1:my], "bottom": rows[h - my:h - 1]}
-    return [side for side, v in sides.items() if v.size and float(v.max()) >= BORDER_SHARE]
+    found = [side for side, v in sides.items() if v.size and float(v.max()) >= BORDER_SHARE]
+    still = np.median(np.stack([np.asarray(b.convert("L"), dtype=np.float32) for b in bands]), axis=0)
+    black = lambda v: np.median(v) < BLACK_STRIP[0] and np.percentile(v, 95) < BLACK_STRIP[1]
+    cx, cy = w // 10, h // 10                        # (the middle 80% of each side: a layout's rounded corners)
+    strips = {"top": still[:my, cx:w - cx], "bottom": still[h - my:, cx:w - cx], "left": still[cy:h - cy, :mx].T,
+              "right": still[cy:h - cy, w - mx:].T}
+    return found + [side for side, v in strips.items() if side not in found and all(black(line) for line in v)]
 
 
 def _words_in(words: list[dict], a: float, b: float) -> list[dict]:
@@ -225,7 +241,8 @@ def check(mp4: Path, want_s: float, max_s: float | None = None, ctx: dict | None
         return False, [checks[0]["say"]], {}, checks
     info = video_info(mp4)
     dur = info["dur"] or want_s
-    m = _measure(mp4, info["has_audio"])
+    layout = ctx.get("layout") or None                # format 3's own picture (top5.py): where things sit
+    m = _measure(mp4, info["has_audio"], layout and layout["game"])
     measured = {"seconds": round(info["dur"], 2), "w": info["w"], "h": info["h"], "lufs": m["lufs"],
                 "peak": m["peak"], "black": m["blacks"], "frozen": m["freezes"], "silent": m["silences"]}
 
@@ -267,12 +284,13 @@ def check(mp4: Path, want_s: float, max_s: float | None = None, ctx: dict | None
         'height): game subtitles or stream captions next to ours. Set "drop_bottom" on this moment (e.g. 0.25).'
         if left else "")
     if not ctx.get("top5"):                  # (a Top 5 judges it per piece: each has its own layout)
-        bars = burned.bars_in_short(mp4, dur, CAM_BAND if ctx.get("cam") else 0, zoom.skip(ctx))
+        bars = burned.bars_in_short(mp4, dur, CAM_BAND if ctx.get("cam") else 0, zoom.skip(ctx),
+                                    layout and layout["bars"])
         where = " and ".join(f"{side} ({bars[side]:.0%})" for side in ("top", "bottom") if bars and bars[side])
         add("no_black_bars", bars is None,
             f"A black bar shows at the {where} of the gameplay in {bars['frames'] if bars else 0} frames (a "
             'cutscene\'s letterbox). Set "drop_top" (e.g. 0.12) or "drop_bottom" on this moment.')
-    look = _look_at_bands(mp4, dur, bool(ctx.get("cam")), zoom.skip(ctx))
+    look = _look_at_bands(mp4, dur, bool(ctx.get("cam")), zoom.skip(ctx), layout)
     of = look.get("of") or 0
     if ctx.get("cam") and of:
         hit, change = look["face_frames"], look["change"]
@@ -283,8 +301,9 @@ def check(mp4: Path, want_s: float, max_s: float | None = None, ctx: dict | None
             'is not the webcam, set "facecam": false on the moment (or give "cam" by hand).' if not good else "")
         border = look.get("border") or []
         add("cam_border", not border,
-            f"A straight frame line runs along the {' and '.join(border)} of the webcam band: the webcam's border "
-            'or a strip of the game shows. Look at the QA sheet; give a slightly smaller "cam" by hand.')
+            f"A straight frame line or a black strip runs along the {' and '.join(border)} of the webcam band: the "
+            "webcam's border, a strip of the game or the stream's black bar shows. Look at the QA sheet; give a "
+            'slightly smaller "cam" by hand.')
     if ctx.get("cam"):
         inside = float(ctx.get("cam_in_game") or 0.0)
         add("game_clear", inside <= 0.01,
