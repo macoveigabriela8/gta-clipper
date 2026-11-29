@@ -193,6 +193,95 @@ def test_webcam_rect_skips_room_lines():
     assert x0 == 0 and abs(x1 - 240) <= 8 and abs(y0 - 40) <= 6 and abs(y1 - 174) <= 6, got
 
 
+def _texture(w: int = 1920, h: int = 1080, seed: int = 3) -> Image.Image:
+    """A still, detailed picture (blobs + rings) to zoom into: features the motion measure can follow."""
+    from PIL import ImageDraw
+    rng = np.random.default_rng(seed)
+    img = Image.fromarray((rng.random((h // 16, w // 16, 3)) * 255).astype(np.uint8)).resize((w, h), Image.BICUBIC)
+    d = ImageDraw.Draw(img)
+    for _ in range(80):
+        x, y, r = int(rng.integers(0, w)), int(rng.integers(0, h)), int(rng.integers(8, 60))
+        d.ellipse((x, y, x + r, y + r), fill=tuple(int(v) for v in rng.integers(0, 255, 3)), outline=(0, 0, 0), width=3)
+    return img
+
+
+# real webcams and the face boxes seen just after a payoff (source pixels of a 1920 x 1080 stream): a top-left
+# webcam (face 22% of its width), a closer streamer (26%); then made-up ones: a face at the webcam's edge, a big face
+_CAMS = [({"x": 44, "y": 82, "w": 388, "h": 266},
+          [(246, 326, 166, 246), (236, 314, 168, 246), (224, 320, 188, 284), (202, 304, 196, 298)]),
+         ({"x": 6, "y": 170, "w": 370, "h": 252},
+          [(170, 272, 242, 344), (176, 248, 262, 334), (164, 258, 258, 352), (146, 256, 260, 370)]),
+         ({"x": 1500, "y": 60, "w": 400, "h": 225}, [(1520, 1590, 120, 190)]),
+         ({"x": 0, "y": 0, "w": 300, "h": 200}, [(95, 200, 50, 155)])]
+
+
+def _zoom_of(i: int) -> dict:
+    from clipper import zoom
+    cam, faces = _CAMS[i]
+    return {"t0": 1.0, "t1": 2.8, "ends_on_face": False, "cam": cam, **zoom.framing(cam, faces)}
+
+
+def test_zoom_graph_moves_like_a_reaction_zoom():
+    """The real filter chain on a still picture: a wide beat, a fast push (~2.4x for the first webcam), then a
+    shake; it passes zoom_motion. The old zoom (1.00 -> 1.06 slow push, no shake) fails it."""
+    import subprocess
+    import tempfile
+    from clipper import zoom
+    from clipper.paths import H, W, ffmpeg
+    z = _zoom_of(0)
+    with tempfile.TemporaryDirectory() as tmp:
+        tex, mp4 = Path(tmp) / "tex.png", Path(tmp) / "z.mp4"
+        _texture().save(tex)
+        g = f"[0:v]fps=30,split=2[s1][s3];[s1]scale={W}:{H},setsar=1[base];" + zoom.graph("s3", "base", "vout", z)
+        subprocess.run([ffmpeg(), "-v", "error", "-y", "-loop", "1", "-framerate", "30", "-t", "3.2", "-i", str(tex),
+                        "-filter_complex", g, "-map", "[vout]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                        "-pix_fmt", "yuv420p", str(mp4)], check=True)
+        mv = zoom.motion(zoom._grey_frames(mp4, z["t0"] + 0.04, z["t1"] - 0.04))
+    want = zoom.scale_at(z, 1.76) / z["z_wide"]
+    assert want >= 2.2, z
+    assert abs(mv["push"] / want - 1) < 0.15, (mv, want)
+    assert mv["push"] >= zoom.MOTION_PUSH and mv["push_s"] is not None and mv["push_s"] <= zoom.MOTION_PUSH_S, mv
+    assert mv["shake"] >= zoom.MOTION_SHAKE, mv
+    # the old zoom: the same picture, 1.00 -> 1.06 over 1.5 s, nothing else
+    import cv2
+    src = cv2.cvtColor(np.asarray(_texture(640, 360)), cv2.COLOR_RGB2GRAY)
+    old = []
+    for i in range(45):
+        s = 1 + 0.06 * i / 44
+        M = np.float32([[s, 0, 320 * (1 - s)], [0, s, 180 * (1 - s)]])
+        old.append(cv2.warpAffine(src, M, (640, 360))[60:300, 140:500])
+    still = zoom.motion(old)
+    assert still["push"] < zoom.MOTION_PUSH and still["push_s"] is None and still["shake"] < zoom.MOTION_SHAKE, still
+
+
+def test_zoom_framing_wide_then_tight():
+    """Wide: a small face (~28-40% of the screen's width), the webcam 60%+ of the height. Once tight (and to the
+    end): only webcam on screen (no fill), the face ~85% wide (bigger only when the webcam must cover the height),
+    centred, even at the webcam's edge. The push is 1.8x+ for every webcam."""
+    from clipper import zoom
+    for i, (cam, faces) in enumerate(_CAMS):
+        z = _zoom_of(i)
+        fw = float(np.median([f[1] - f[0] for f in faces]))
+        fx = float(np.median([(f[0] + f[1]) / 2 for f in faces]))
+        fy = float(np.median([(f[2] + f[3]) / 2 for f in faces]))
+        assert z["push"] >= zoom.PUSH_MIN - 0.01, (i, z)
+        vx, vy, vw, vh = zoom.view_at(z, 0.0)                      # wide: a small face, the webcam 60%+ high
+        band_face = zoom.MIN_BAND * zoom.H / zoom._canvas(cam)[1] * fw / cam["w"]   # the face when the band rules
+        assert fw / vw <= max(zoom.WIDE_FACE, band_face) + 0.02, (i, fw / vw)
+        pushed = abs(z["z_wide"] - z["z_tight"] / zoom.PUSH_MIN) < 0.01      # a big face: the push wins
+        assert pushed or min(1.0, cam["h"] / vh) >= zoom.MIN_BAND - 0.01, (i, cam["h"] / vh)
+        for u in np.arange(zoom.WIDE_S + zoom.PUSH_S, z["t1"] - z["t0"], 0.1):
+            vx, vy, vw, vh = zoom.view_at(z, float(u))
+            assert cam["x"] - 1e-6 <= vx and vx + vw <= cam["x"] + cam["w"] + 1e-6, (i, u)
+            assert cam["y"] - 1e-6 <= vy and vy + vh <= cam["y"] + cam["h"] + 1e-6, (i, u)
+            assert 0.25 <= (fx - vx) / vw <= 0.75 and 0.15 <= (fy - vy) / vh <= 0.75, (i, u)
+            assert zoom.FACE_MIN_W <= fw / vw <= zoom.FACE_MAX_W, (i, u, fw / vw)
+        vx, vy, vw, vh = zoom.view_at(z, zoom.WIDE_S + zoom.PUSH_S)
+        full = zoom.H / zoom._canvas(cam)[1]
+        if z["z_tight"] > full * 1.03 and z["z_tight"] * zoom._canvas(cam)[0] < zoom.MAX_BLOWUP - 0.1:
+            assert abs(fw / vw - zoom.TIGHT) < 0.03, (i, fw / vw)
+
+
 def main() -> int:
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     bad = 0
