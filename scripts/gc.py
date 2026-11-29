@@ -9,6 +9,7 @@
 #   "yt-dlp[default]",
 #   "deno",
 #   "certifi",
+#   "kokoro-onnx>=0.6,<0.7",
 #   "msvc-runtime; sys_platform == 'win32'",
 # ]
 # ///
@@ -18,8 +19,9 @@
   gc doctor                        check every piece, change nothing
   gc get <link or file>            download, listen, write scan/chunk_*.md      [--minutes 40]
   gc look <video> --from 6:40 --to 7:16 [--every 2]    contact sheet of that window
-  gc make [project] [--no-open]    render every moment in plan.json, open the review page
-  gc formats [--no-open]           open a picture of the 5 kinds of Short (shown to the user after setup)
+  gc make [project] [--no-open]    render every moment (and the Top 5 / story) in plan.json, open the review page
+  gc voices [--out folder]         10-second samples of three narrator voices (story Shorts)
+  gc formats [--no-open]           open a picture of the kinds of Short (shown to the user after setup)
   gc review [day]                  rebuild and open the review page of a day
 
 Run it as: uv run --python 3.12 <skill folder>/scripts/gc.py <command>
@@ -219,6 +221,40 @@ def _make_top5(top: dict, video: Path, words: list, out_dir: Path) -> dict | Non
     return info if Path(info["mp4"]).exists() else None
 
 
+def _stories(plan: dict) -> list[dict]:
+    """plan["story"]: one story (a dict) or several (a list)."""
+    raw = plan.get("story")
+    raw = [raw] if isinstance(raw, dict) else raw if isinstance(raw, list) else []
+    return [s for s in raw if isinstance(s, dict)]
+
+
+def _make_story(story: dict, video: Path, words: list, out_dir: Path) -> dict | None:
+    from clipper import story as st
+
+    def cam_for(s: dict, start: float, end: float) -> dict | None:
+        cam, usable = _cam_for(s, video, start, end)
+        if not usable:
+            raise ValueError('"cam" needs x, y, w, h')
+        return cam
+
+    lines = story.get("lines") or []
+    first = lines[0] if lines else ""
+    first = first.get("say", "") if isinstance(first, dict) else str(first)
+    log(f"\n[Story] {len(lines)} lines, a voice over full-screen gameplay · {first or '(no lines)'}")
+    t0 = time.time()
+    try:
+        info = st.build(video, story, words, cam_for, out_dir)
+    except Exception as e:
+        log(f"✗ the story failed: {type(e).__name__}: {e}")
+        return None
+    secs = float(info.get("seconds") or 0)
+    if Path(info["mp4"]).exists():
+        log(f"{'✓' if info.get('ok') else '!'} {info['mp4']} ({secs:.1f} s long, made in {time.time() - t0:.0f} s)")
+    for note in info.get("notes") or []:
+        log(f"   - {note}")
+    return info if Path(info["mp4"]).exists() else None
+
+
 def cmd_make(a) -> int:
     from clipper import frames, gallery, hearing
     try:
@@ -230,7 +266,8 @@ def cmd_make(a) -> int:
     video = _source(plan, proj)
     moments = plan.get("moments") or []
     top = plan.get("top5") if isinstance(plan.get("top5"), dict) else None
-    if not moments and not top:
+    stories = _stories(plan)
+    if not moments and not top and not stories:
         raise SystemExit(f"No moments in {proj / 'plan.json'} yet. Add them like: "
                          '{"a": 401, "b": 435, "hook": "...", "caption": "..."}')
     words = paths.load(proj / "words.json", None)
@@ -240,7 +277,8 @@ def cmd_make(a) -> int:
     out_dir = paths.SHORTS / paths.today()
     out_dir.mkdir(parents=True, exist_ok=True)
     log(f"GTA Clipper · making {len(moments)} Short{'s' if len(moments) != 1 else ''}"
-        f"{' + 1 Top 5 countdown' if top else ''} from {proj.name}")
+        f"{' + 1 Top 5 countdown' if top else ''}"
+        f"{f' + {len(stories)} story' if stories else ''} from {proj.name}")
     made = 0
     run_t0, done_n = time.time(), 0
     qa_rows: list[tuple[str, bool, str]] = []
@@ -292,12 +330,19 @@ def cmd_make(a) -> int:
         if info:
             made += 1
             qa_rows.append((Path(info["mp4"]).name, bool(info.get("ok")), str(info.get("qa_sheet") or "")))
+    for story in stories:
+        wanted += 1
+        info = _make_story(story, video, words, out_dir)
+        if info:
+            made += 1
+            qa_rows.append((Path(info["mp4"]).name, bool(info.get("ok")), str(info.get("qa_sheet") or "")))
     page = gallery.build()
     if qa_rows:
         good = sum(1 for _, ok, _ in qa_rows if ok)
         log(f"\nQA: {good} of {len(qa_rows)} passed the automatic checks"
             + ("" if good == len(qa_rows) else " · fix the NEEDS A LOOK ones (notes above) and make them again"))
-        log("QA sheets to look at before telling the user (hook, middle, last 4 s; Top 5: each rank's edges):")
+        log("QA sheets to look at before telling the user (hook, middle, last 4 s; Top 5: each rank's edges; "
+            "story: one frame per line):")
         for name, ok, sheet in qa_rows:
             log(f"  {'✓' if ok else '✗'} {sheet or name}")
     log(f"\n{made} of {wanted} Shorts made in {out_dir}")
@@ -305,6 +350,21 @@ def cmd_make(a) -> int:
     if not a.no_open:
         paths.open_path(page)
     return 0 if made else 1
+
+
+def cmd_voices(a) -> int:
+    """Three narrator voices reading the same 10 seconds, to let the user pick one for story Shorts."""
+    from clipper import voice
+    out = Path(os.path.expanduser(a.out)) if a.out else paths.WORK / "voice-samples"
+    out.mkdir(parents=True, exist_ok=True)
+    text = ("One GTA player thought an airboat could outrun four police cruisers. So he floated straight into "
+            "the swamp, and the cops followed him right in. "
+            "Twenty minutes later, only one of them was still dry.")
+    for v in a.voice or ["am_michael", "am_fenrir", "af_heart"]:
+        f = voice.sample(v, text, out / f"voice_{v}.wav")
+        log(f"✓ {v}: {f}")
+    log('Pick one and set "voice" on the story (or "story_voice" in settings.json). Default: am_michael.')
+    return 0
 
 
 def cmd_formats(a) -> int:
@@ -345,13 +405,16 @@ def main(argv: list[str] | None = None) -> int:
     mk = sub.add_parser("make", help="render every moment of a project's plan.json")
     mk.add_argument("project", nargs="?", help="project folder or name (newest when left out)")
     mk.add_argument("--no-open", action="store_true", help="don't open the review page")
-    fm = sub.add_parser("formats", help="open a picture of the 5 kinds of Short (to show the user)")
+    vc = sub.add_parser("voices", help="samples of the narrator voices for story Shorts")
+    vc.add_argument("--out", help="folder for the samples (~/GTAClipper/voice-samples)")
+    vc.add_argument("--voice", action="append", help="a Kokoro voice name (repeat for more)")
+    fm = sub.add_parser("formats", help="open a picture of the kinds of Short (to show the user)")
     fm.add_argument("--no-open", action="store_true", help="only write the picture")
     rv = sub.add_parser("review", help="rebuild and open the review page")
     rv.add_argument("day", nargs="?", help="YYYY-MM-DD (today when left out)")
     a = ap.parse_args(argv)
     commands = {"setup": cmd_setup, "doctor": cmd_doctor, "get": cmd_get, "look": cmd_look, "make": cmd_make,
-                "formats": cmd_formats, "review": cmd_review}
+                "voices": cmd_voices, "formats": cmd_formats, "review": cmd_review}
     try:
         return commands[a.cmd](a) or 0
     except KeyboardInterrupt:

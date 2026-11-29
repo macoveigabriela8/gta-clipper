@@ -1,6 +1,6 @@
 ---
 name: gta-clipper
-description: Turns one stream or gameplay link (YouTube, Twitch, Kick, TikTok) or a video file into finished vertical Shorts of its best moments, with the streamer's facecam on top, gameplay below, word-by-word captions and a black hook pill first. Runs on the user's own Mac or Windows PC, free, no account or key. Use when someone wants to clip a stream, make GTA (or any game) Shorts from a link, says "clip this", or says "set up GTA Clipper".
+description: Turns one stream or gameplay link (YouTube, Twitch, Kick, TikTok) or a video file into finished vertical Shorts of its best moments, with the streamer's facecam on top, gameplay below, word-by-word captions and a black hook pill first; or into a story Short (a free narrator voice tells a short story over full-screen gameplay). Runs on the user's own Mac or Windows PC, free, no account or key. Use when someone wants to clip a stream, make GTA (or any game) Shorts from a link, says "clip this", or says "set up GTA Clipper".
 ---
 
 # GTA Clipper
@@ -26,7 +26,9 @@ This skill's folder is the one holding this SKILL.md (normally `~/.claude/skills
    Then SHOW the user the 5 kinds: `gc formats` opens `assets/formats.jpg` (real frames of each kind, side by
    side) on their screen; also give its path as a link. Say with it: "This is what I can make: 1 streamer moments (face on top,
    game below), 2 full gameplay (when there's no webcam), 3 a Top 5 countdown, 4 a reaction zoom (his face fills the
-   screen at the punchline), 5 an instant replay (the payoff again in slow motion). I'll pick what fits your stream."
+   screen at the punchline), 5 an instant replay (the payoff again in slow motion), and a bonus 6: a story (a voice
+   tells a short story about your gameplay over the full screen, a picture pops up on every line, one big word at a
+   time; the picture shows the first five). I'll pick what fits your stream."
 3. `gc get "<link or file>"` — downloads the video (long streams: the first 40 min; `--minutes 90` for more), listens
    to it and writes `scan/chunk_*.md` in a new project under `~/GTAClipper/projects/`.
 4. Read `reference/cutting-sop.md` (the cutting rules and the QA), then every chunk file. Lines marked 🔥🔥 / 🔥
@@ -44,12 +46,15 @@ This skill's folder is the one holding this SKILL.md (normally `~/.claude/skills
    `"zoom": true` when the streamer's face IS the punchline (a scream, laugh or stunned stare right at the payoff;
    needs a webcam; drop it if `zoom_sharp` warns or the face looks mushy) · **instant replay** `"replay": true` when
    the payoff is fast and visual (a crash, a fall, a shot; not a line of words). Both need `"payoff_at"`. § 8 / § 9.
+   **Story** (format 6, see "The story" below): offer one when the user asks for it, or when the stream tells a clear
+   story (a chase, a heist, a mission with a twist) but the streamer is quiet or has no webcam: "…plus one story Short:
+   a voice tells what happened over the gameplay." You write it into the plan under `"story"`.
    Then write the chosen ones into the project's `plan.json` under `"moments"`:
    `{"a": 401, "b": 435, "hook": "He just paid 25K for this truck", "caption": "Never complain out loud #gtarp",
    "payoff": "the truck flips into the river", "payoff_at": 432.5}`
    (`a` / `b` / `payoff_at` in seconds of the video; end 1-3 s after the payoff). "You choose" = the best 3.
-6. `gc make "<project folder>" --no-open` — renders them one by one (and the `"top5"`, when the plan has one) and
-   runs the QA on each (below).
+6. `gc make "<project folder>" --no-open` — renders them one by one (and the `"top5"` / `"story"`, when the plan has
+   them) and runs the QA on each (below).
 7. **QA, never skipped.** Fix every ✗ the make printed (the fix for each is in `reference/cutting-sop.md` § 6),
    then Read every `<name>_qa.jpg` it lists and do the eye check (§ 5): real webcam on top, no second set of
    captions, the last 4 frames land on the payoff. Make again until clean (two rounds at most; then drop that
@@ -60,7 +65,9 @@ This skill's folder is the one holding this SKILL.md (normally `~/.claude/skills
 it). Before every step, one line with what happens and how long:
 - setup: "Installing the tools, about 1-2 minutes (only the first time)."
 - get: "Downloading and listening to the stream: about 1-3 min per 10 min of video (this one is N min)."
-- make: "Making N Shorts and checking each one, about 15-30 seconds each."
+- make: "Making N Shorts and checking each one, about 15-30 seconds each." A story takes 1-2 minutes; the very first
+  one also downloads the free voice once (115 MB): "Making the story Short: writing the voice and checking it, about
+  2 minutes."
 Add once: "You can click the running step to watch it live." After each step, say what came out in one line
 ("Heard 755 words, 15 hot moments", "Short 1 of 3 done").
 
@@ -94,9 +101,33 @@ No link given? Ask for one: a YouTube video or VOD, a Twitch VOD or clip, or a v
 - **Question** — "Can a car actually float in GTA?"
 Write it like you'd text a friend. No emoji, no hashtags in the hook.
 
+## The story (format 6: a voice over full-screen gameplay)
+
+You write a short, original story about what happens in this link (no scraping, no Reddit, nobody else's words),
+from the chunk notes and what you SAW with `gc look`. 80-115 words, which comes out 25-40 s:
+- **Hook first**: the words up to the first comma or full stop, 4-16 plain words that make people stay ("Nobody at
+  this swamp pig farm would tell Jason where Donnie was.").
+- **Payoff last**: the twist or punchline, and stop there ("He was what the pigs were eating.").
+- Game characters and what happens in the game only: no real private people, nothing hateful, nothing sexual.
+- Cut it into lines of 2-9 words; each line gets a picture: `"pic"` = the second of the video that shows what that
+  line says (no gore, menus or loading screens). A line without `"pic"` keeps the one before.
+- `"a"` = where 30-45 s of continuous, bright gameplay starts (a drive, a chase, a boat); it plays full screen under
+  the voice, off the webcam.
+
+`"story": {"a": 598, "caption": "He was there the whole time #gta6", "lines": [{"say": "Nobody at this swamp pig farm
+would tell Jason where Donnie was.", "pic": 168}, {"say": "The owners just smiled", "pic": 196}, ...]}`
+
+The voice is Kokoro (free, on the user's computer, allowed on monetised Shorts; a calm male narrator by default).
+`gc voices` saves samples of three voices; set `"voice": "af_heart"` (or another) on the story to change it, and
+`"speed"` (1.3) if the pace check warns. ElevenLabs is optional, only with `"voice": "elevenlabs"` and the user's
+`ELEVENLABS_API_KEY` set; tell them its free plan doesn't allow monetised use. Rules, QA and fixes:
+`reference/cutting-sop.md` § 10. Eye check: `story_<hook>_qa.jpg` shows one frame per line (its picture and word).
+
 ## If something goes wrong
 
 - `gc doctor` checks every piece. Setup problems: run `gc setup` again (it only fetches what's missing).
+- The story voice's download failed (no internet, a cut connection) → `gc make` again: it fetches it once more and
+  checks it before use.
 - No facecam found → the Short uses the gameplay full height (that's fine). Wrong face picked → set
   `"facecam": false` on that moment, or give `"cam": {"x":..,"y":..,"w":..,"h":..}` in the video's pixels.
 - Game subtitles or stream captions still showing under ours → `"drop_bottom": 0.25` on that moment (the share of

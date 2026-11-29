@@ -66,6 +66,84 @@ def test_passing_checks_say_nothing():
     assert qc.notes_of([qc.result("peak", False, "Peaks hit -0.1 dB.")]) == ["! Peaks hit -0.1 dB."]
 
 
+# ---------- format 6: story over gameplay (story.py, voice.py) ----------
+
+def test_story_picture_keeps_clear_of_the_webcam():
+    from clipper import story
+    for cam in ({"x": 1428, "y": 68, "w": 490, "h": 272}, {"x": 0, "y": 88, "w": 464, "h": 252},   # top-right, top-left
+                {"x": 40, "y": 700, "w": 420, "h": 330}):                                         # bottom-left
+        box = story.card_crop(1920, 1080, cam, 0.0, 0.83)
+        assert box and story.overlap(box, cam) == 0, (cam, box)
+        assert abs(box["w"] / box["h"] - 4 / 3) < 0.02 and box["y"] + box["h"] <= 0.83 * 1080 + 1, box
+    free = story.card_crop(1920, 1080, None)
+    assert abs((free["x"] + free["w"] / 2) - 960) <= 2 and free["h"] >= 0.7 * 1080, free     # no webcam: the middle
+    assert story.overlap({"x": 0, "y": 0, "w": 100, "h": 100}, {"x": 50, "y": 50, "w": 100, "h": 100}) == 0.25
+
+
+def test_story_word_times_follow_the_voice():
+    from clipper import voice
+    toks = voice.tokens(["Kidnappers asked for 25 million dollars.", "He offered 3."])
+    assert [len(g) for g in voice.sentences(toks)] == [6, 3]
+    spans = [[0.0, 2.2], [2.45, 3.3]]
+    heard = [{"w": w, "start": s, "end": e} for w, s, e in [        # "25" heard as words; "3" missed entirely
+        ("Kidnappers", 0.02, 0.5), ("asked", 0.5, 0.75), ("for", 0.75, 0.9), ("twenty-five", 0.9, 1.4),
+        ("million", 1.4, 1.75), ("dollars.", 1.75, 2.2), ("He", 2.47, 2.6), ("offered", 2.6, 2.95)]]
+    words, share = voice.timings(toks, heard, spans)
+    assert abs(share - 7 / 9) < 1e-6, share
+    starts = [w["start"] for w in words]
+    assert starts == sorted(starts) and all(w["end"] > w["start"] for w in words), words
+    assert words[0]["start"] == 0.0 and words[6]["start"] == 2.45            # a sentence starts on its own sound
+    assert 0.9 - 1e-6 <= words[3]["start"] <= 1.0 and words[3]["end"] <= 1.4 + 1e-6, words[3]   # "25" between its neighbours
+    assert 2.95 - 1e-6 <= words[8]["start"] < 3.3, words[8]                    # "3." after "offered", inside the span
+
+
+def test_story_one_word_and_one_picture_at_a_time():
+    from clipper import story
+    words = [{"w": w, "start": s, "end": s + 0.2, "line": li} for w, s, li in
+             [("One", 0.05, 0), ("big", 0.3, 0), ("swamp,", 0.6, 0), ("then", 1.2, 1), ("pigs.", 1.5, 2)]]
+    ws = story.word_states(words, 2.3)
+    assert ws[0][0] == 0.0 and ws[-1][1] == 2.3 and all(a[1] == b[0] for a, b in zip(ws, ws[1:])), ws
+    lines = [{"own_pic": True}, {"own_pic": False}, {"own_pic": True}]
+    ls = story.line_states(words, lines, 2.3)
+    assert [round(t0, 2) for t0, _, _ in ls] == [0.0, 1.2, 1.5], ls                # a picture changes on a word
+    assert [round(h, 2) for h in story.holds(ls, lines)] == [1.5, 0.8]           # a line with no pic keeps the last
+    assert [w["w"] for w in story.hook_words(words)] == ["One", "big", "swamp,"]  # the hook = up to the first comma
+
+
+def test_story_plan_needs_a_first_picture():
+    from clipper import story
+    lines = story.parse({"lines": [{"say": "One  airboat", "pic": "10:02"}, {"say": "two cops"}]})
+    assert lines[0]["pic"] == 602 and lines[1]["pic"] == 602 and not lines[1]["own_pic"] and lines[0]["say"] == "One airboat"
+    for bad in ({"lines": []}, {"lines": [{"say": "no picture"}]}, {"lines": [{"pic": 3}]}):
+        try:
+            story.parse(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {bad}")
+
+
+def test_story_fills_sees_padding_not_the_card():
+    """A 16:9 picture padded into 9:16 (blurred bands above and below) leaves a fixed full-width edge: found. Full-
+    screen moving gameplay with the card and the word at their fixed places: nothing found."""
+    from clipper import story
+    rng = np.random.default_rng(5)
+    w, h = 540, 960
+    full, padded = [], []
+    k = h / 1920
+    for i in range(10):
+        img = np.clip(rng.normal(110, 45, (h, w)), 0, 255)
+        img[int(story.CARD_Y * k):int((story.CARD_Y + story.CARD_H) * k), int(story.CARD_X * k):int((story.CARD_X + story.CARD_W) * k)] = 200
+        full.append(Image.fromarray(np.repeat(img.astype(np.uint8)[..., None], 3, axis=2)))
+        pad = np.clip(rng.normal(110, 45, (h, w)), 0, 255)
+        band0, band1 = int(0.34 * h), int(0.66 * h)
+        pad[:band0] = 70 + i
+        pad[band1:] = 75 + i                                                    # blurred fill: flat next to the picture
+        padded.append(Image.fromarray(np.repeat(pad.astype(np.uint8)[..., None], 3, axis=2)))
+    assert story.fixed_lines(full) == {"rows": [], "cols": []}, story.fixed_lines(full)
+    assert story.fixed_lines([full[0]] * 8) == {"rows": [], "cols": []}          # a still, textured scene too
+    assert story.fixed_lines(padded)["rows"], "the padding edge was missed"
+
+
 def test_snap_never_lands_in_a_word():
     # real words from a stream (an airboat chase): the old snap moved an end at 655.4 to 656.07, inside "want"
     w = [{"w": t, "start": s, "end": e} for t, s, e in [

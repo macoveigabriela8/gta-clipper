@@ -198,3 +198,73 @@ as in the main part (no jump), and there are no captions.
 | A slowed line sounds odd (eye/ear check) | Drop `"replay"` on that moment: its payoff is words, not action. |
 
 One extra per moment: `"zoom"` or `"replay"`, not both (the replay is cut from the plain layout).
+
+## 10. Story over gameplay (a voice tells a story, the gameplay fills the screen)
+
+The bonus format, and it looks unlike the other five: no streamer, no hook pill. A narrator tells a short story over
+full-screen gameplay of the link; a still from the same video pops in at the top on every line; one big word at a time
+sits under it, in sync with the voice. Offer it when the user asks for a story, or when the stream has a clear storyline
+(a chase, a heist, a mission with a twist) but the streamer is quiet or has no webcam (`talking` would warn).
+Measured on the reference reel (25 s, 8.6M views): 3.7 words a second, each word on screen ~0.22 s, a new picture
+every ~1.2 s on a word (a hard cut), the picture box 5.5-94.5% of the width by 8-48% of the height, the word at 57.5%,
+the gameplay full screen, a quiet bed ~13 dB under the voice, the file ending 0.25 s after the payoff.
+
+**You write the story** (no scraping, no Reddit, nobody else's text), from what you SAW and HEARD in the link:
+- About this link's gameplay or GTA topic, original, 80-115 words (25-40 s at the voice's pace).
+- **A hook first**: the words up to the first comma or full stop are 4-16 plain words, said in the first 4.5 s, and
+  make people stay ("Nobody at this swamp pig farm would tell Jason where Donnie was."). Never the payoff.
+- **A payoff last**: the twist, the number, the punchline ("He was what the pigs were eating."). End on it.
+- No real private people (game characters and the streamer's in-game actions are fine), nothing hateful, nothing sexual.
+- Plain spoken words: write numbers as digits only when they read naturally ("25 million"); no emoji, no hashtags.
+
+Plan shape (next to `"moments"`, or alone; a list for several stories):
+`"story": {"a": 598, "caption": "He was there the whole time #gta6", "lines": [`
+`{"say": "Nobody at this swamp pig farm would tell Jason where Donnie was.", "pic": 168},`
+`{"say": "The owners just smiled", "pic": 196}, ... ]}`
+- `"lines"`: the story cut into beats of 2-9 words, one picture each. `"pic"` = the second of the video to show (pick it
+  with `gc look`: the moment that line talks about; no gore, no menus, no loading screens). A line with no `"pic"` keeps
+  the picture before it.
+- `"a"`: where the gameplay under the voice starts: 30-45 s of continuous, bright action (driving, a chase, a boat),
+  no menus, no cutscene fades. The tool takes exactly as long as the voice from there.
+- Optional: `"voice"` (a Kokoro voice, default `am_michael`; `gc voices` makes samples), `"speed"` (1.3), and
+  `"cam"` / `"facecam"` / `"drop_bottom"` / `"drop_top"` as for moments.
+
+What `gc make` does: Kokoro reads the story (free, on this computer, fine on monetised Shorts; the model downloads once,
+115 MB), sentence by sentence, joined with 0.25 s pauses. ElevenLabs only with `"voice": "elevenlabs"` and
+`ELEVENLABS_API_KEY` set (its free plan is non-commercial: monetised Shorts need a paid plan). The skill's own
+speech-to-text listens to that voice and gives every word its time. The gameplay is cut 9:16 off the webcam, below a
+letterbox bar and above burned-in subtitles (one line more than the other formats); the pictures are 4:3 crops of the
+same video, off the webcam and the bottom 15% (subtitles), with a soft shadow; the game's sound sits 16 LU under the voice; the whole is levelled to -14 LUFS.
+
+| Rule | Why | QA check |
+|---|---|---|
+| The voice is there, the story is heard back from it, and it is 10+ LU louder than the game. | A story nobody can follow. | ✗ `story_voice` |
+| The captions are the spoken words, one at a time, on time: the finished Short is listened to again, 85%+ of the words heard back, each within 0.15 s (median; 90% within 0.35 s). | Captions that run ahead or lag read as broken. | ✗ `story_captions` |
+| No webcam and no streamer: the gameplay crop and the picture crop keep clear of the webcam box, and the webcam finder sees no still face in the finished Short. | The format is the game, not the streamer. | ✗ `story_no_webcam` |
+| The gameplay fills the screen: a 9:16 crop blown up 3x at most, no bars, no blurred padding (no fixed straight line across or down the frame outside the picture and the word). | Bars or a blurred fill look cheap. | ✗ `story_fills` |
+| No game subtitle line cut through by the bottom of the gameplay: in the source, inside the crop's columns, no line of text reaches within 1% of the crop's bottom edge. (The tool cuts one more subtitle line than for the other formats.) | Half a line of words peeking in at the bottom looks broken. | ✗ `story_no_subtitles` |
+| 20-45 s long (aim 25-40). | Too short has no story; too long loses people. | ✗ `story_length` |
+| The hook: 4-16 words up to the first comma / full stop, said in the first 4.5 s. | No hook, no viewers. | ✗ `story_hook` |
+| A new picture at least every 4 s, none shorter than 0.4 s, each really on screen (70%+ of its pixels). | One still for too long is a slideshow; a flash reads as a glitch. | ✗ `story_pictures` |
+| It ends 0.2-1.5 s after the last word. | Dead air after the payoff. | ! `story_end` |
+| 2.8-4.2 words a second (the reference: 3.7). | Too slow drags; too fast can't be followed. | ! `story_pace` |
+
+Every § 4 file check also runs (plays, length, size, sound, loudness, peak, silence, black, frozen,
+no_double_captions, no_black_bars, bright_enough, shorts_length). The single-moment checks (payoff, link_end, clean_*,
+talking, hook pill) don't apply: there is no hook pill and no streamer.
+
+**Eye check:** read `story_<hook>_qa.jpg` (one frame half-way through every line, then the end): each picture shows
+what its line says (no gore, no menu, no webcam), the word is readable and sits under the picture, the gameplay fills
+the screen behind both, nothing of the streamer's overlay in the middle.
+
+| Fails | Fix |
+|---|---|
+| `story_voice` | Make it again; still failing = the game is too loud or the voice model is missing: run `gc doctor`. |
+| `story_captions` | Rewrite the line it trips on (odd names, symbols, abbreviations), make it again. |
+| `story_no_webcam` | Give `"cam"` by hand on the story (the whole webcam), or pick another `"a"`. |
+| `story_fills` | Pick another `"a"` (the gameplay there has bars or a fixed frame), or set `"drop_top"` / `"drop_bottom"`. |
+| `story_no_subtitles` | Set `"drop_bottom": 0.3` on the story, or pick another `"a"` (gameplay without dialogue). |
+| `story_length` | Write fewer or more lines. |
+| `story_hook` | Shorten the first sentence, or put a comma after its first 4-16 words. |
+| `story_pictures` | Split a long line in two with its own `"pic"`, or join a 1-2 word line to the next one. |
+| `story_pace` (!) | Set `"speed"` (1.0-1.5). |
