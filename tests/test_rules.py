@@ -199,8 +199,8 @@ def _texture(w: int = 1920, h: int = 1080, seed: int = 3) -> Image.Image:
     rng = np.random.default_rng(seed)
     img = Image.fromarray((rng.random((h // 16, w // 16, 3)) * 255).astype(np.uint8)).resize((w, h), Image.BICUBIC)
     d = ImageDraw.Draw(img)
-    for _ in range(80):
-        x, y, r = int(rng.integers(0, w)), int(rng.integers(0, h)), int(rng.integers(8, 60))
+    for _ in range(600):
+        x, y, r = int(rng.integers(0, w)), int(rng.integers(0, h)), int(rng.integers(4, 40))
         d.ellipse((x, y, x + r, y + r), fill=tuple(int(v) for v in rng.integers(0, 255, 3)), outline=(0, 0, 0), width=3)
     return img
 
@@ -216,21 +216,29 @@ _CAMS = [({"x": 44, "y": 82, "w": 388, "h": 266},
          ({"x": 0, "y": 0, "w": 300, "h": 200}, [(120, 185, 40, 105)], 1.2)]
 
 
-def _zoom_of(i: int) -> dict:
+# a streamer leaning in and to the left during the zoom (measured: his face box grows 77 -> 100 px, its centre
+# moves 274 -> 251): (u seconds after the cut, face box), one box missing, one jittery
+_LEAN = [(0.1, (236, 312, 166, 242)), (0.4, (234, 314, 168, 248)), (0.7, None), (1.0, (214, 314, 182, 282)),
+         (1.3, (205, 305, 195, 295)), (1.6, (201, 301, 198, 298))]
+
+
+def _zoom_of(i: int, track: bool = False) -> dict:
     from clipper import zoom
     cam, faces, soft = _CAMS[i]
-    return {"t0": 1.0, "t1": 2.8, "ends_on_face": False, "cam": cam, **zoom.framing(cam, faces, soft)}
+    return {"t0": 1.0, "t1": 2.8, "ends_on_face": False, "cam": cam,
+            **zoom.framing(cam, faces, soft, zoom.face_track(_LEAN) if track else None)}
 
 
 def test_zoom_graph_moves_like_a_reaction_zoom():
-    """The real filter chain on a still picture: a wide beat on the full 9:16 crop, a fast push, a shake; it passes
-    zoom_motion and every frame is webcam (zoom_fill measures 0). The old zoom (1.00 -> 1.06, no shake) fails."""
+    """The real filter chain on a still picture, following a leaning face: a wide beat on the full 9:16 crop, a
+    fast push, a shake; it passes zoom_motion, its scale matched to the webcam is the planned curve (eased back for
+    the lean) and every frame is webcam (zoom_fill measures 0). The old zoom (1.00 -> 1.06, no shake) fails."""
     import subprocess
     import tempfile
     import cv2
     from clipper import zoom
     from clipper.paths import H, W, ffmpeg
-    z = _zoom_of(0)
+    z = _zoom_of(0, track=True)
     with tempfile.TemporaryDirectory() as tmp:
         tex, mp4 = Path(tmp) / "tex.png", Path(tmp) / "z.mp4"
         _texture().save(tex)
@@ -248,6 +256,8 @@ def test_zoom_graph_moves_like_a_reaction_zoom():
     assert mv["push"] >= zoom.MOTION_PUSH and mv["push_s"] is not None and mv["push_s"] <= zoom.MOTION_PUSH_S, mv
     assert mv["shake"] >= zoom.MOTION_SHAKE, mv
     assert all(s and s["fill"] <= zoom.FILL_MAX for s in shots), shots
+    grew, planned = shots[-1]["scale"] / shots[0]["scale"], zoom.scale_at(z, 1.2) / zoom.scale_at(z, 0.05)
+    assert abs(grew / planned - 1) < 0.05, (grew, planned)            # zoom_motion's push, matched to the webcam
     src = cv2.cvtColor(np.asarray(_texture(640, 360)), cv2.COLOR_RGB2GRAY)
     old = []
     for i in range(45):
@@ -276,6 +286,45 @@ def test_zoom_fill_catches_a_padded_webcam():
                                                                        interpolation=cv2.INTER_CUBIC)
     got = zoom.screen_map(pad, webcam, 540 / 388)
     assert got and got["fill"] > 0.3, got
+
+
+def test_zoom_push_same_from_measured_box():
+    """The plan never needs "cam" for the zoom: the webcam box the finder measures (here 458 x 250 at 6,88, fitted
+    to 364 x 250; the face then fills 62% of the wide crop instead of 60%) gets the same push as a hand-set box
+    (474 x 266 at 2,82, fitted to 388 x 266): PUSH_GOAL, not a push that shrinks with the box. A face that already
+    fills the crop gets no zoom ("too_close") instead of a push too small to see."""
+    from clipper import zoom
+    hand_cam, hand_faces, hand_soft = _CAMS[0]
+    measured = zoom.framing({"x": 52, "y": 88, "w": 364, "h": 250},
+                            [(236, 312, 166, 242), (234, 314, 168, 248), (224, 318, 186, 280), (198, 304, 194, 300)],
+                            1.34)
+    hand = zoom.framing(hand_cam, hand_faces, hand_soft)
+    assert not measured.get("too_soft") and not measured.get("too_close"), measured
+    assert abs(measured["push"] - hand["push"]) <= 0.03 and measured["push"] >= zoom.PUSH_GOAL - 0.01, (measured, hand)
+    assert measured["face_share"] * measured["z_tight"] * (1 + zoom.CREEP) <= zoom.FACE_END + 0.01, measured
+    close = zoom.framing({"x": 0, "y": 0, "w": 300, "h": 200}, [(100, 200, 40, 140)], 1.2)
+    assert close.get("too_close") and not close.get("too_soft"), close
+
+
+def test_zoom_follows_a_leaning_face():
+    """The track fills a missing box and smooths a jittery one; along it the face stays centred and, as the
+    streamer leans in, the zoom eases back just enough that the face never ends wider than FACE_END (never back
+    past the wide beat). Without the track the same lean ends wider than FACE_END and off-centre (~26% across)."""
+    from clipper import zoom
+    tr = zoom.face_track(_LEAN)
+    assert len(tr) == len(_LEAN) and all(t[3] > 0 for t in tr), tr
+    z, fixed = _zoom_of(0, track=True), _zoom_of(0)
+    c = z["crop"]
+    worst_fixed, off_fixed = 0.0, 0.5
+    for u in np.arange(zoom.WIDE_S + zoom.PUSH_S, z["t1"] - z["t0"], 0.1):
+        cx, cy, w = zoom._track_at(z, float(u))
+        vx, vy, vw, vh = zoom.view_at(z, float(u))
+        assert c["x"] - 1e-6 <= vx and vx + vw <= c["x"] + c["w"] + 1e-6, u
+        assert 0.3 <= (cx - vx) / vw <= 0.7 and 0.2 <= (cy - vy) / vh <= 0.7, (u, (cx - vx) / vw)
+        assert w / vw <= zoom.FACE_END + 0.01 and zoom.scale_at(z, float(u)) >= z["z_wide"] - 1e-6, (u, w / vw)
+        fvx, _, fvw, _ = zoom.view_at(fixed, float(u))
+        worst_fixed, off_fixed = max(worst_fixed, w / fvw), min(off_fixed, (cx - fvx) / fvw)
+    assert worst_fixed > zoom.FACE_END + 0.03 and off_fixed < 0.3, (worst_fixed, off_fixed)
 
 
 def test_zoom_soft_webcam_gets_no_zoom():

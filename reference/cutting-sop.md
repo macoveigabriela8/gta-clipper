@@ -145,17 +145,18 @@ the webcam, full screen (the face and the room around it), holds it for 0.25 s, 
 easing out, no frame blending), then holds it tight with a hand-held shake; 1.8 s in all, then it cuts back to the
 split layout; if that would leave under 1 s, it stays on the face to the end. No flash, no added sound. How far it
 pushes is capped by the face's real detail (a re-encoded or motion-blurred webcam holds less than its pixel count): a
-webcam too soft for a full-screen close-up gets no zoom and says so in the notes. A moment without `"zoom"` renders
-exactly as before.
+webcam too soft for a full-screen close-up gets no zoom and says so in the notes. The zoom works from the webcam box
+the tool measures: never add `"cam"` to a moment for the zoom (only when `zoom_face` says the box misses the face).
+A moment without `"zoom"` renders exactly as before.
 
 | Rule | Why | QA check |
 |---|---|---|
 | The zoom starts on `payoff_at`, measured on the finished Short (the cut to the face within 0.3 s), and cuts back when it returns. | Early, it spoils the joke; late, the reaction is gone. | ✗ `zoom_window` |
 | The face fills the screen: in 3 frames once the push is done, 2+ show a face 30-115% of the screen's width, centred (measured on the webcam pixels the zoom crops: the detector can't read a face blown up 8x). | A zoom on a wall, a hand or half a face is a mistake. | ✗ `zoom_face` |
-| It moves like a reaction zoom, measured on the finished Short: the picture is 1.3x+ bigger within 1.2 s of the cut, then shakes 1.2%+ of the width per frame. | A near-still face full screen is boring next to a real reaction-zoom reel. | ✗ `zoom_motion` |
+| It moves like a reaction zoom, measured on the finished Short: the picture is 1.3x+ bigger within 1.2 s of the cut (its scale read by matching zoom frames to the source webcam, so the streamer's own head moves don't count), then shakes 1.2%+ of the width per frame. | A near-still face full screen is boring next to a real reaction-zoom reel. | ✗ `zoom_motion` |
 | The zoom fills the whole frame with webcam: 7 zoom frames matched to the source webcam at the same instant, at most 2% of the screen lands outside it (a blurred fill, a pad). | A webcam floating between blurred bands is not a full-screen zoom. | ✗ `zoom_fill` |
 | At its tightest the face's real detail is blown up 19x or less (measured: the zoom's scale on the finished Short x the face's softness in the source; 10% measuring room). | A soft webcam blown up past its real detail turns to mush. | ! `zoom_sharp` |
-| At least 0.8 s of Short after the payoff, a webcam, a `payoff_at`, and a webcam sharp enough for a full-screen close-up with a 1.35x+ push. | Otherwise no zoom is made (the note says why). | ! `zoom` |
+| At least 0.8 s of Short after the payoff, a webcam, a `payoff_at`, and room for a 1.35x+ push: a webcam sharp enough for a full-screen close-up and a face that doesn't already fill the crop. | Otherwise no zoom is made (the note says why). | ! `zoom` |
 | Our captions and the hook stay on top of the zoom; the captions drop to 80% of the height while it shows. | At the usual seam a full-screen face has its eyes right there. | eye check |
 
 The § 4 band checks (`webcam`, `bright_enough`, `no_double_captions`) don't sample frames inside the zoom (there is no

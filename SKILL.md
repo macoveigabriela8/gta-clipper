@@ -42,7 +42,7 @@ This skill's folder is the one holding this SKILL.md (normally `~/.claude/skills
    still say "only the Top 5" or "full gameplay". Top 5 rules and its plan shape: `reference/cutting-sop.md` § 7.
    Per moment, one extra at most (say it in the same line, e.g. "#2 with a reaction zoom"): **reaction zoom**
    `"zoom": true` when the streamer's face IS the punchline (a scream, laugh or stunned stare right at the payoff;
-   needs a webcam; drop it if `zoom_sharp` warns or the face looks mushy) · **instant replay** `"replay": true` when
+   needs a webcam, never a hand-set `"cam"`; drop it if `zoom_sharp` warns or the face looks mushy) · **instant replay** `"replay": true` when
    the payoff is fast and visual (a crash, a fall, a shot; not a line of words). Both need `"payoff_at"`. § 8 / § 9.
    Then write the chosen ones into the project's `plan.json` under `"moments"`:
    `{"a": 401, "b": 435, "hook": "He just paid 25K for this truck", "caption": "Never complain out loud #gtarp",
