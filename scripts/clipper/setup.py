@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .paths import FONTS, MODELS, PROJECTS, SHORTS, WORK, ffmpeg, log, run, setting
+from .paths import FONTS, MODELS, PROJECTS, WORK, ffmpeg, log, run, setting, shorts_folder
 
 
 def _free_gb() -> float:
@@ -91,9 +91,8 @@ def setup(doctor_only: bool = False) -> bool:
     log(("✓ Kokoro voice (story Shorts)" + ("" if have_kokoro() else ": its model (115 MB) downloads with the first story"))
         if not err else f"! Kokoro voice (story Shorts only): {err}")
     if not doctor_only:
-        for d in (PROJECTS, SHORTS):
-            d.mkdir(parents=True, exist_ok=True)
+        PROJECTS.mkdir(parents=True, exist_ok=True)
     log(f"\n{'✓ Ready.' if ok else '✗ Not ready yet: fix the ✗ lines above.'}")
     if ok:
-        log(f"  Shorts land in {SHORTS}")
+        log(f"  Finished Shorts go into {shorts_folder()} (the folder Claude was opened in)")
     return ok

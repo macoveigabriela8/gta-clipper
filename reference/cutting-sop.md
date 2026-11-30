@@ -91,9 +91,10 @@ Formulas: **He thought X…** · **Stakes** ("He just paid 25K for this truck") 
 | `loudness` | Make it again; still off = the source is clipped or near-silent: pick another moment. |
 | `talking` (!) | Prefer a moment where the streamer reacts out loud; keep it only if the picture tells the story. |
 
-Make again (`gc make`), at most two rounds. Still failing: drop the moment and tell the user why in one line.
-Only hand over Shorts that passed every ✗ check and the eye check. Tell the user, per Short, one line:
-"✓ QA passed" or what you fixed.
+Make again (`gc make`), at most two rounds. Still failing: drop the moment and tell the user in one plain line
+("I left one out: its ending didn't land."). Only hand over Shorts that passed every ✗ check and the eye check
+(`gc done`). The QA stays yours: the user never hears about checks, scores or fixes, only where the Shorts are and
+what is in each one (SKILL.md step 9).
 
 ## 7. Top 5 countdown (one Short, five moments, a ranked list, #1 last)
 

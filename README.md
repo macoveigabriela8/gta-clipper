@@ -18,12 +18,13 @@ Works with YouTube, Twitch (VODs and clips), Kick, TikTok, or a video file on yo
    - Mac: `mkdir -p ~/.claude/skills && cd ~/.claude/skills && curl -L -o gc.zip https://github.com/macoveigabriela8/gta-clipper/archive/refs/heads/main.zip && unzip -q -o gc.zip && rm -rf gta-clipper && mv gta-clipper-main gta-clipper && rm gc.zip`
    - Windows (PowerShell): `$s="$env:USERPROFILE\.claude\skills"; New-Item -ItemType Directory -Force $s | Out-Null; Invoke-WebRequest https://github.com/macoveigabriela8/gta-clipper/archive/refs/heads/main.zip -OutFile "$s\gc.zip"; Expand-Archive "$s\gc.zip" $s -Force; Remove-Item "$s\gta-clipper" -Recurse -Force -ErrorAction SilentlyContinue; Rename-Item "$s\gta-clipper-main" gta-clipper; Remove-Item "$s\gc.zip"`
 2. Read `gta-clipper/SKILL.md` there and follow "First run" with the link the user gave you. Everything installs
-   through `uv`: no Homebrew, no admin, no password.
+   through `uv`: no Homebrew, no admin, no password. On Windows, Python goes in its own folder first (SKILL.md, First
+   run step 2): the Claude app's sandbox breaks uv's usual Python shortcut.
 
 ## What you get
 
-2-3 Shorts per stream (15-45 s, 1080x1920) in `~/GTAClipper/shorts/<date>/`, each with a post caption, and a review
-page that opens when they're done. Formats: **streamer moments** (face on top, game below), **full gameplay** (when
+Ready-to-publish Shorts (15-45 s, 1080x1920), saved straight into the folder you opened Claude in, named
+`dd-mm-yyyy Hook.mp4`: only the finished videos, nothing else (Claude gives you the post text for each in the chat). Formats: **streamer moments** (face on top, game below), **full gameplay** (when
 the stream has no webcam) a **Top 5 countdown** (five short moments in one Short: a title on top, a 1-5 list that fills in as each clip
 plays, shuffled with #1 last, a whoosh at each change) when a stream has 5+
 good moments, a **reaction zoom** (the streamer's face fills the screen at the punchline) and an **instant replay**

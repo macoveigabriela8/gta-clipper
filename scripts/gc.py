@@ -19,10 +19,11 @@
   gc doctor                        check every piece, change nothing
   gc get <link or file>            download, listen, write scan/chunk_*.md      [--minutes 40]
   gc look <video> --from 6:40 --to 7:16 [--every 2]    contact sheet of that window
-  gc make [project] [--no-open]    render every moment (and the Top 5 / story) in plan.json, open the review page
+  gc make [project]                render every moment (and the Top 5 / story) in plan.json, then QA each one
   gc voices [--out folder]         10-second samples of three narrator voices (story Shorts)
   gc formats [--no-open]           open a picture of the kinds of Short (shown to the user after setup)
-  gc review [day]                  rebuild and open the review page of a day
+  gc done [project] [--all]        put the finished Shorts in the user's folder (only the videos) and open it
+  gc review [project]              (optional) a page with every Short of a project, its post text and its QA notes
 
 Run it as: uv run --python 3.12 <skill folder>/scripts/gc.py <command>
 """
@@ -274,7 +275,7 @@ def cmd_make(a) -> int:
     if not isinstance(words, list):
         words = hearing.transcribe(video, proj)
     dur = frames.video_info(video)["dur"]
-    out_dir = paths.SHORTS / paths.today()
+    out_dir = proj / "shorts"                       # work files (QA sheets, covers, notes) stay in the project
     out_dir.mkdir(parents=True, exist_ok=True)
     log(f"GTA Clipper · making {len(moments)} Short{'s' if len(moments) != 1 else ''}"
         f"{' + 1 Top 5 countdown' if top else ''}"
@@ -282,6 +283,12 @@ def cmd_make(a) -> int:
     made = 0
     run_t0, done_n = time.time(), 0
     qa_rows: list[tuple[str, bool, str]] = []
+    made_rows: list[dict] = []                      # what `gc done` hands the user
+
+    def keep(info: dict, title: str, about: str, kind: str) -> None:
+        made_rows.append({"mp4": str(info["mp4"]), "txt": str(info.get("txt") or ""), "title": title.strip(),
+                          "about": str(about or "").strip(), "kind": kind, "ok": bool(info.get("ok")),
+                          "seconds": info.get("seconds")})
     for i, m in enumerate(moments, 1):
         try:
             start, end = paths.seconds(m["a"]), paths.seconds(m["b"])
@@ -313,6 +320,7 @@ def cmd_make(a) -> int:
             continue
         _write_check(Path(info["mp4"]), info, m, cam, t0)
         qa_rows.append((Path(info["mp4"]).name, bool(info.get("ok")), str(info.get("qa_sheet") or "")))
+        keep(info, hook or f"Short {i}", m.get("payoff") or "", "moment")
         made += 1
         secs = info.get("seconds") or 0
         log(f"{'✓' if info.get('ok') else '!'} {info['mp4']} ({float(secs):.1f} s long, made in {time.time() - t0:.0f} s)")
@@ -330,13 +338,16 @@ def cmd_make(a) -> int:
         if info:
             made += 1
             qa_rows.append((Path(info["mp4"]).name, bool(info.get("ok")), str(info.get("qa_sheet") or "")))
+            keep(info, str(top.get("hook") or "Top 5"), "a Top 5 countdown", "top5")
     for story in stories:
         wanted += 1
         info = _make_story(story, video, words, out_dir)
         if info:
             made += 1
             qa_rows.append((Path(info["mp4"]).name, bool(info.get("ok")), str(info.get("qa_sheet") or "")))
-    page = gallery.build()
+            keep(info, str(info.get("hook") or story.get("hook") or "Story"), "a story told over the gameplay", "story")
+    paths.save(out_dir / "made.json", {"made": made_rows})
+    gallery.build(out_dir)
     if qa_rows:
         good = sum(1 for _, ok, _ in qa_rows if ok)
         log(f"\nQA: {good} of {len(qa_rows)} passed the automatic checks"
@@ -345,11 +356,61 @@ def cmd_make(a) -> int:
             "story: one frame per line):")
         for name, ok, sheet in qa_rows:
             log(f"  {'✓' if ok else '✗'} {sheet or name}")
-    log(f"\n{made} of {wanted} Shorts made in {out_dir}")
-    log(f"Review page: {page}")
-    if not a.no_open:
-        paths.open_path(page)
+    log(f"\n{made} of {wanted} Shorts made (work folder: {out_dir})")
+    log("Next, after the QA above is clean: gc done  (puts only the finished videos in the user's folder and opens it)")
     return 0 if made else 1
+
+
+def _unique(folder: Path, stem: str, ours: set[str]) -> Path:
+    """folder/stem.mp4, or 'stem (2).mp4' when a file of that name is there and isn't one this project put there."""
+    for n in range(1, 100):
+        f = folder / (f"{stem}.mp4" if n == 1 else f"{stem} ({n}).mp4")
+        if not f.exists() or str(f) in ours:
+            return f
+    return folder / f"{stem} ({int(time.time())}).mp4"
+
+
+def cmd_done(a) -> int:
+    """Copy the finished Shorts of the last `gc make` into the user's folder: only the videos, named
+    'dd-mm-yyyy Hook.mp4'. Shorts this project put there before are replaced, nothing else is touched."""
+    import shutil
+    proj = _project(a.project)
+    rows = (paths.load(proj / "shorts" / "made.json", {}) or {}).get("made") or []
+    rows = [r for r in rows if Path(r.get("mp4", "")).is_file()]
+    if not rows:
+        raise SystemExit(f"No Shorts made yet for {proj.name}. Run gc make first.")
+    give = rows if a.all else [r for r in rows if r.get("ok")]
+    held = [r for r in rows if r not in give]
+    if not give:
+        raise SystemExit("None passed the checks yet: fix them and make again (or gc done --all after your eye check).")
+    folder = Path(os.path.expanduser(a.to)) if a.to else paths.shorts_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    record = proj / "shorts" / "delivered.json"
+    before = set((paths.load(record, {}) or {}).get("files") or [])
+    for old in before:                               # this project's earlier hand-over: replaced, not piled up
+        try:
+            Path(old).unlink()
+        except OSError:
+            pass
+    stamp, files = paths.day_stamp(), []
+    for r in give:
+        dst = _unique(folder, f"{stamp} {paths.file_name(r.get('title') or 'Short')}", before | set(files))
+        shutil.copy2(r["mp4"], dst)
+        files.append(str(dst))
+        secs = float(r.get("seconds") or 0)
+        log(f"✓ {dst.name}  ({secs:.0f} s){'  · ' + r['about'] if r.get('about') else ''}")
+        txt = Path(r.get("txt") or "")
+        if txt.is_file():
+            post = " / ".join(x.strip() for x in txt.read_text(encoding="utf-8", errors="replace").split("\n") if x.strip())
+            log(f"    post text: {post}")
+    paths.save(record, {"files": files, "folder": str(folder)})
+    for r in held:
+        log(f"  left out (needs a look): {Path(r['mp4']).name}")
+    log(f"\n{len(files)} Short{'s' if len(files) != 1 else ''} in {folder}")
+    log(f"Link for the user: {folder.resolve().as_uri()}")
+    if not a.no_open:
+        paths.open_path(folder)
+    return 0
 
 
 def cmd_voices(a) -> int:
@@ -379,11 +440,10 @@ def cmd_formats(a) -> int:
 
 def cmd_review(a) -> int:
     from clipper import gallery
-    day = Path(a.day).name if a.day else paths.today()
-    if not (paths.SHORTS / day).is_dir():
-        days = sorted(d.name for d in paths.SHORTS.glob("*") if d.is_dir()) if paths.SHORTS.exists() else []
-        raise SystemExit(f"No Shorts for {day}. Days with Shorts: {', '.join(days[-7:]) or 'none yet'}")
-    page = gallery.build(day)
+    proj = _project(a.project)
+    if not (proj / "shorts").is_dir():
+        raise SystemExit(f"No Shorts made yet for {proj.name}. Run gc make first.")
+    page = gallery.build(proj / "shorts")
     log(f"Review page: {page}")
     paths.open_path(page)
     return 0
@@ -404,17 +464,22 @@ def main(argv: list[str] | None = None) -> int:
     lk.add_argument("--every", type=float, default=2.0, help="seconds between frames (2)")
     mk = sub.add_parser("make", help="render every moment of a project's plan.json")
     mk.add_argument("project", nargs="?", help="project folder or name (newest when left out)")
-    mk.add_argument("--no-open", action="store_true", help="don't open the review page")
+    mk.add_argument("--no-open", action="store_true", help=argparse.SUPPRESS)   # older instructions; make opens nothing
+    dn = sub.add_parser("done", help="put the finished Shorts in the user's folder (only the videos) and open it")
+    dn.add_argument("project", nargs="?", help="project folder or name (newest when left out)")
+    dn.add_argument("--all", action="store_true", help="also the ones the checks flagged (after your eye check)")
+    dn.add_argument("--to", help="another folder (default: the folder Claude was opened in)")
+    dn.add_argument("--no-open", action="store_true", help="don't open the folder")
     vc = sub.add_parser("voices", help="samples of the narrator voices for story Shorts")
     vc.add_argument("--out", help="folder for the samples (~/GTAClipper/voice-samples)")
     vc.add_argument("--voice", action="append", help="a Kokoro voice name (repeat for more)")
     fm = sub.add_parser("formats", help="open a picture of the kinds of Short (to show the user)")
     fm.add_argument("--no-open", action="store_true", help="only write the picture")
-    rv = sub.add_parser("review", help="rebuild and open the review page")
-    rv.add_argument("day", nargs="?", help="YYYY-MM-DD (today when left out)")
+    rv = sub.add_parser("review", help="(optional) a page with a project's Shorts, post texts and QA notes")
+    rv.add_argument("project", nargs="?", help="project folder or name (newest when left out)")
     a = ap.parse_args(argv)
     commands = {"setup": cmd_setup, "doctor": cmd_doctor, "get": cmd_get, "look": cmd_look, "make": cmd_make,
-                "voices": cmd_voices, "formats": cmd_formats, "review": cmd_review}
+                "voices": cmd_voices, "formats": cmd_formats, "done": cmd_done, "review": cmd_review}
     try:
         return commands[a.cmd](a) or 0
     except KeyboardInterrupt:

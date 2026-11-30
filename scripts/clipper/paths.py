@@ -12,8 +12,7 @@ from pathlib import Path
 
 WORK = Path(os.environ.get("GTACLIP_HOME", Path.home() / "GTAClipper"))
 MODELS = WORK / ".models"
-PROJECTS = WORK / "projects"
-SHORTS = WORK / "shorts"
+PROJECTS = WORK / "projects"            # one folder per link: the video, its notes, the plan and every work file
 INPUTS = WORK / "inputs"
 SKILL_DIR = Path(__file__).resolve().parents[2]          # .../gta-clipper
 FONTS = SKILL_DIR / "assets" / "fonts"
@@ -115,6 +114,48 @@ def seconds(v) -> float:
 
 def today() -> str:
     return _dt.date.today().isoformat()
+
+
+def desktop() -> Path:
+    """The user's Desktop (Windows with OneDrive backup keeps it in OneDrive\\Desktop), else their home folder."""
+    home = Path.home()
+    for d in (home / "Desktop", home / "OneDrive" / "Desktop"):
+        if d.is_dir():
+            return d
+    return home
+
+
+def shorts_folder() -> Path:
+    """Where the finished Shorts go: the folder the user opened Claude in (the command runs from there).
+    Their home folder, a system folder or this skill's own folders would bury them, so those fall back to a
+    "GTA Shorts" folder on the Desktop. settings.json "shorts_folder" overrides both."""
+    fixed = setting("shorts_folder")
+    if fixed:
+        return Path(os.path.expanduser(str(fixed)))
+    try:
+        cwd = Path.cwd().resolve()
+    except OSError:
+        cwd = Path.home()
+    home = Path.home().resolve()
+    inside = lambda d: cwd == d or d in cwd.parents  # noqa: E731
+    buried = (cwd == home or cwd == Path(cwd.anchor) or len(cwd.parts) <= 2 or inside(WORK.resolve())
+              or inside(SKILL_DIR) or inside(home / ".claude") or not inside(home))
+    return desktop() / "GTA Shorts" if buried else cwd
+
+
+def file_name(title: str, n: int = 70) -> str:
+    """A readable, safe file name from a hook: 'He paid 25K: why?' -> 'He paid 25K why' (Mac and Windows)."""
+    t = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", str(title))
+    t = re.sub(r"\s+", " ", t).strip(" .")
+    if len(t) > n:
+        head = re.split(r"[,.;!?] ", t[:n])[0]                 # a whole clause reads better than a cut sentence
+        t = head if len(head) >= 15 else t[:n].rsplit(" ", 1)[0]
+    return t.rstrip(" .,;-") or "Short"
+
+
+def day_stamp() -> str:
+    """30-11-2026 (day-month-year, how the user reads dates in a file name)."""
+    return _dt.date.today().strftime("%d-%m-%Y")
 
 
 def open_path(p) -> None:

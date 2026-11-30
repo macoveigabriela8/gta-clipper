@@ -1,5 +1,5 @@
-"""The review page: one plain HTML file per day listing every finished Short with a player, its post text and its
-check notes. No internet needed; it just sits next to the videos."""
+"""The optional review page (`gc review`): one plain HTML file in a project's work folder listing every Short with a
+player, its post text and its check notes. No internet needed. The user's own folder never gets it."""
 from __future__ import annotations
 
 import html
@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from urllib.parse import quote
 
-from .paths import SHORTS, load, today
+from .paths import load
 
 CSS = """
 body{margin:0;background:#111214;color:#eee;font:15px/1.45 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
@@ -64,10 +64,10 @@ def _notes(data) -> str:
     return "".join(parts)
 
 
-def build(day: str | None = None) -> Path:
-    """SHORTS/<day>/index.html for every .mp4 in that folder (today when no day is given)."""
-    day = day or today()
-    folder = SHORTS / day
+def build(folder: Path) -> Path:
+    """folder/index.html for every .mp4 in that folder."""
+    folder = Path(folder)
+    day = folder.parent.name
     folder.mkdir(parents=True, exist_ok=True)
     cards = []
     mp4s = sorted(folder.glob("*.mp4"))
